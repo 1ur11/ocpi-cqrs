@@ -1,0 +1,753 @@
+{
+  "info": {
+    "name": "OCPI 2.2.1 CQRS Demo — GreenCharge NL",
+    "description": "Full Postman collection for the OCPI 2.2.1 CPO-side demo application.\n\nArchitecture: NestJS + CQRS + Event Sourcing + DDD\nCPO: GreenCharge NL (party_id: GCN)\n\n## What Postman Simulates\nPostman acts as the **Charge Point** (hardware), sending the equivalent of OCPP messages to the CPO backend.\nIn production, these would arrive via OCPP WebSocket from physical chargers — not HTTP.\n\n| Postman Request | Simulates OCPP Message | Real-World Trigger |\n|---|---|---|\n| POST /start | StartTransaction.req | Driver plugs cable, power flows |\n| PATCH /update | MeterValues.req | Charge point reports energy (every 30-60s) |\n| POST /complete | StopTransaction.req | Driver unplugs or battery full |\n\nThe CQRS pipeline behind these endpoints is identical to production.\nOnly the input adapter differs (REST vs OCPP WebSocket).\n\n## Protocol Stack\n```\nPostman (you) ──HTTP──► CPO Backend ──OCPI──► eMSP (console log)\n  simulates               your code            simulates push\n  charge point             (CQRS+ES+DDD)        to eMSP\n```\n\n## Quick Start Flow\n1. Browse locations → pick a charger\n2. Start session (simulates OCPP StartTransaction) → session_id auto-captured\n3. Update session (simulates OCPP MeterValues)\n4. Complete session (simulates OCPP StopTransaction) → triggers saga → CDR\n5. Inspect event store to see all domain events\n\n## Variables\n- `baseUrl` — server URL (default: http://localhost:3000)\n- `sessionId` — auto-captured from start response",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "sessionId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1 — Locations & Tariffs",
+      "description": "Browse available charging locations and tariffs.\nUse these to find valid location_id, evse_uid, and connector_id for starting sessions.",
+      "item": [
+        {
+          "name": "Get All Locations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cpo/locations",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "locations"]
+            },
+            "description": "Returns all CPO locations with EVSEs, connectors, and tariff references.\n\nAvailable locations:\n- **AMS-001** — Amsterdam Centraal Parking (22kW AC)\n- **RTM-001** — Rotterdam A15 Fast Charge Hub (150kW DC)\n- **UTR-001** — Utrecht Jaarbeurs Ultra-Fast (350kW DC)\n- **DUS-001** — Düsseldorf Königsallee (22kW AC, Germany)"
+          },
+          "response": []
+        },
+        {
+          "name": "Get All Tariffs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cpo/tariffs",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "tariffs"]
+            },
+            "description": "Returns all available tariffs.\n\nTariffs:\n- **TARIFF-AC-STD** — €0.35/kWh (NL AC chargers)\n- **TARIFF-DC-FAST** — €0.59/kWh + €5/hr parking (NL DC fast)\n- **TARIFF-DC-ULTRA** — €0.69/kWh + €10/hr parking (NL DC ultra-fast)\n- **TARIFF-DE-AC** — €0.45/kWh (DE AC chargers)"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2 — Sessions (Write)",
+      "description": "Commands — the write side of CQRS.\nThese requests simulate OCPP messages from the charge point hardware.\nIn production, an OCPP WebSocket handler would dispatch the same commands.\n\nFlow: OCPP message (simulated by Postman) → REST Controller → CommandBus → Handler → Aggregate → Events → Event Store → OCPI push to eMSP.",
+      "item": [
+        {
+          "name": "Start Session — Amsterdam AC 22kW [OCPP StartTransaction]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.data && res.data.session_id) {",
+                  "    pm.collectionVariables.set('sessionId', res.data.session_id);",
+                  "    console.log('✅ Captured sessionId:', res.data.session_id);",
+                  "}",
+                  "",
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));",
+                  "pm.test('Has session_id', () => pm.expect(res.data.session_id).to.be.a('string'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"NL\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"AMS-001\",\n  \"evse_uid\": \"AMS-001-E1\",\n  \"connector_id\": \"C1\",\n  \"token_uid\": \"TOKEN-001\",\n  \"auth_method\": \"WHITELIST\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "start"]
+            },
+            "description": "Simulates OCPP `StartTransaction.req` — driver plugged in at Amsterdam Centraal Parking.\n\nIn production: Charge point sends StartTransaction via OCPP WebSocket after driver taps RFID card and plugs the cable.\n\n- **Location:** AMS-001 (De Ruijterkade 5, Amsterdam)\n- **EVSE:** AMS-001-E1 (Parking P2, spot 42)\n- **Connector:** C1 — IEC 62196 Type 2 Socket, AC 3-phase, 22kW\n- **Tariff:** TARIFF-AC-STD → €0.35/kWh\n- **Currency:** Auto-resolved as EUR from tariff\n\n✅ The `session_id` is automatically saved to collection variables for subsequent requests.\n⚡ EVSE status changes from AVAILABLE → CHARGING (check GET /cpo/locations)."
+          },
+          "response": []
+        },
+        {
+          "name": "Start Session — Rotterdam DC 150kW [OCPP StartTransaction]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.data && res.data.session_id) {",
+                  "    pm.collectionVariables.set('sessionId', res.data.session_id);",
+                  "    console.log('✅ Captured sessionId:', res.data.session_id);",
+                  "}",
+                  "",
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"NL\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"RTM-001\",\n  \"evse_uid\": \"RTM-001-E1\",\n  \"connector_id\": \"C1\",\n  \"token_uid\": \"TOKEN-002\",\n  \"auth_method\": \"AUTH_REQUEST\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "start"]
+            },
+            "description": "Simulates OCPP `StartTransaction.req` — driver plugged in at Rotterdam A15 highway hub.\n\nIn production: CCS2 DC fast charger negotiates power with the car via ISO 15118, then sends StartTransaction to CPO backend via OCPP WebSocket.\n\n- **Location:** RTM-001 (Europaweg 200, Rotterdam)\n- **EVSE:** RTM-001-E1 (Station A, bay 1)\n- **Connector:** C1 — CCS2 (IEC 62196 T2 Combo), DC, 150kW\n- **Tariff:** TARIFF-DC-FAST → €0.59/kWh + €5/hr parking\n- **Currency:** Auto-resolved as EUR\n\n✅ Overwrites `sessionId` variable.\n⚡ EVSE goes AVAILABLE → CHARGING. A second start on same EVSE will be rejected."
+          },
+          "response": []
+        },
+        {
+          "name": "Start Session — Utrecht Ultra-Fast 350kW [OCPP StartTransaction]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.data && res.data.session_id) {",
+                  "    pm.collectionVariables.set('sessionId', res.data.session_id);",
+                  "    console.log('✅ Captured sessionId:', res.data.session_id);",
+                  "}",
+                  "",
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"NL\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"UTR-001\",\n  \"evse_uid\": \"UTR-001-E1\",\n  \"connector_id\": \"C1\",\n  \"token_uid\": \"TOKEN-003\",\n  \"auth_method\": \"WHITELIST\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "start"]
+            },
+            "description": "Simulates OCPP `StartTransaction.req` — driver plugged in at Utrecht ultra-fast plaza.\n\n350kW chargers can add ~200 km range in 10 minutes. In production, the car's BMS negotiates max power via ISO 15118.\n\n- **Location:** UTR-001 (Jaarbeursplein 22, Utrecht)\n- **EVSE:** UTR-001-E1 (Ultra-fast bay 1)\n- **Connector:** C1 — CCS2, DC, 350kW\n- **Tariff:** TARIFF-DC-ULTRA → €0.69/kWh + €10/hr parking\n- **Currency:** Auto-resolved as EUR"
+          },
+          "response": []
+        },
+        {
+          "name": "Start Session — Düsseldorf AC Germany [OCPP StartTransaction]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.data && res.data.session_id) {",
+                  "    pm.collectionVariables.set('sessionId', res.data.session_id);",
+                  "    console.log('✅ Captured sessionId:', res.data.session_id);",
+                  "}",
+                  "",
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"DE\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"DUS-001\",\n  \"evse_uid\": \"DUS-001-E1\",\n  \"connector_id\": \"C1\",\n  \"token_uid\": \"TOKEN-004\",\n  \"auth_method\": \"WHITELIST\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "start"]
+            },
+            "description": "Simulates OCPP `StartTransaction.req` — driver plugged in at cross-border German location.\n\nDemonstrates OCPI roaming: a Dutch eMSP's driver uses a German CPO charger. The session, CDR, and billing all flow via OCPI between the two countries.\n\n- **Location:** DUS-001 (Königsallee 60, Düsseldorf)\n- **EVSE:** DUS-001-E1 (Parking level -1, spot 8)\n- **Connector:** C1 — IEC 62196 Type 2 Socket, AC 3-phase, 22kW\n- **Tariff:** TARIFF-DE-AC → €0.45/kWh\n- **Country:** DE (Germany) — cross-border roaming scenario"
+          },
+          "response": []
+        },
+        {
+          "name": "Start Session — Invalid Location (Error Test)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('Has error message with available locations', () => {",
+                  "    pm.expect(res.message.status_message).to.include('Unknown location');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"NL\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"FAKE-LOC\",\n  \"evse_uid\": \"E1\",\n  \"connector_id\": \"C1\",\n  \"token_uid\": \"TOKEN-999\",\n  \"auth_method\": \"WHITELIST\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "start"]
+            },
+            "description": "Attempt to start a session at a non-existent location.\n\nExpected: HTTP 400 with OCPI error listing all available locations.\nThis tests the LocationService validation and error messages."
+          },
+          "response": []
+        },
+        {
+          "name": "Meter Values — 5.2 kWh [OCPP MeterValues]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kwh\": 5.2,\n  \"total_cost\": 1.82\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}/update",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}", "update"]
+            },
+            "description": "Simulates OCPP `MeterValues.req` — first periodic meter reading from charge point.\n\nIn production: Charge point sends MeterValues every 30-60 seconds automatically via OCPP WebSocket. CPO converts raw Wh meter register to session kWh.\n\n- 5.2 kWh delivered so far\n- €1.82 total cost (at AC rate €0.35/kWh)\n\nUses the auto-captured `sessionId` from the start request."
+          },
+          "response": []
+        },
+        {
+          "name": "Meter Values — 15.5 kWh [OCPP MeterValues]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kwh\": 15.5,\n  \"total_cost\": 5.43\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}/update",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}", "update"]
+            },
+            "description": "Simulates OCPP `MeterValues.req` — second periodic reading, charging progressed.\n\nIn production: Charge point auto-sends. Power may start tapering as battery SoC approaches 80%.\n\n- 15.5 kWh delivered so far\n- €5.43 total cost\n\nNote: kwh and total_cost must be >= previous values (business rule enforced by aggregate — meters can't go backwards)."
+          },
+          "response": []
+        },
+        {
+          "name": "Meter Values — 32 kWh final [OCPP MeterValues]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kwh\": 32.0,\n  \"total_cost\": 11.20\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}/update",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}", "update"]
+            },
+            "description": "Simulates OCPP `MeterValues.req` — final reading before driver unplugs.\n\nIn production: This might be the last MeterValues before the charge point sends StopTransaction.\n\n- 32 kWh delivered\n- €11.20 total cost\n\nAfter this, send the Complete request (simulates OCPP StopTransaction)."
+          },
+          "response": []
+        },
+        {
+          "name": "Complete Session [OCPP StopTransaction] → CDR Saga",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));",
+                  "pm.test('CDR triggered message', () => {",
+                  "    pm.expect(res.status_message).to.include('CDR');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}/complete",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}", "complete"]
+            },
+            "description": "Simulates OCPP `StopTransaction.req` — driver unplugged or battery full. No body needed.\n\nIn production: Charge point sends StopTransaction with reason (EVDisconnected, Local, Remote, PowerLoss) and final meterStop value via OCPP WebSocket.\n\nThis triggers the full CQRS + Saga flow:\n1. CompleteSessionCommand → handler rehydrates aggregate from event store\n2. Aggregate emits SessionCompletedEvent\n3. Event saved to event store\n4. SessionProjectionHandler updates read model (status → COMPLETED)\n5. EmspNotificationHandler logs OCPI PUT push to eMSP\n6. **SessionSaga** catches event → dispatches CreateCdrCommand\n7. CreateCdrHandler generates CDR (the invoice)\n8. EVSE status: CHARGING → AVAILABLE\n\nCheck the server console to see the entire event chain."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3 — Sessions (Read)",
+      "description": "Queries — the read side of CQRS.\nData comes from the in-memory projection (read model), NOT from the event store directly.\n\nIn production, these are the OCPI endpoints that eMSPs call to pull session data (OCPI pull mode).\nThe CPO also pushes session updates to eMSP via PUT (OCPI push mode, simulated in console logs).",
+      "item": [
+        {
+          "name": "Get All Sessions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));",
+                  "pm.test('Data is array', () => pm.expect(res.data).to.be.an('array'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions"]
+            },
+            "description": "List all sessions from the read model (projection).\n\nReturns flat session snapshots with current state.\nEach session shows: id, status, location, kwh, total_cost, currency, timestamps."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Session by ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('OCPI status 1000', () => pm.expect(res.status_code).to.eql(1000));",
+                  "pm.test('Has session data', () => pm.expect(res.data).to.have.property('id'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}"]
+            },
+            "description": "Get a single session by ID from the read model.\n\nUses the auto-captured `sessionId` variable.\nShows the current projected state of the session."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Session — Not Found (Error Test)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/00000000-0000-0000-0000-000000000000",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "cpo",
+                "sessions",
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            },
+            "description": "Attempt to get a session with a fake UUID.\n\nExpected: HTTP 404 with OCPI error response."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4 — Event Store (Debug)",
+      "description": "Inspect the raw event store.\nShows all domain events in their original form — the single source of truth in Event Sourcing.",
+      "item": [
+        {
+          "name": "Get All Events (Global Stream)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('Has total count', () => pm.expect(res.total).to.be.a('number'));",
+                  "pm.test('Has events array', () => pm.expect(res.events).to.be.an('array'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/event-store/events",
+              "host": ["{{baseUrl}}"],
+              "path": ["event-store", "events"]
+            },
+            "description": "Browse ALL events across ALL aggregates, ordered by global sequence number.\n\nShows the complete event history:\n- SessionStartedEvent\n- SessionUpdatedEvent (one per meter update)\n- SessionCompletedEvent\n\nEach event includes: sequence, aggregate_id, event_type, data payload, version, timestamp."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Events for Session (Aggregate Stream)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('Has events for aggregate', () => pm.expect(res.events).to.be.an('array'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/event-store/events/{{sessionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["event-store", "events", "{{sessionId}}"]
+            },
+            "description": "Browse events for one specific session aggregate.\n\nUses the auto-captured `sessionId`.\nShows the full lifecycle of that session:\n1. SessionStartedEvent (version 1)\n2. SessionUpdatedEvent (version 2, 3, ...)\n3. SessionCompletedEvent (final version)\n\nThis is exactly what the aggregate rehydration process reads."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5 — Full Flow (Run in Order)",
+      "description": "Complete end-to-end flow — simulates a real EV charging session from plug-in to invoice.\nRun these requests sequentially from top to bottom.\n\nReal-world equivalent:\n1. Driver arrives at Rotterdam A15 highway charger\n2. Taps RFID card → OCPP Authorize + StartTransaction (Postman: POST /start)\n3. Charge point sends MeterValues every ~60s as car charges (Postman: PATCH /update × 3)\n4. Battery reaches 80%, driver unplugs → OCPP StopTransaction (Postman: POST /complete)\n5. eMSP receives session via OCPI push (console log)\n6. CDR (invoice) created by saga and sent to eMSP\n\nThe CQRS pipeline is identical to production — only the input source differs.",
+      "item": [
+        {
+          "name": "① Browse Locations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cpo/locations",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "locations"]
+            },
+            "description": "Step 1: See all available charging stations."
+          },
+          "response": []
+        },
+        {
+          "name": "② Start [OCPP StartTransaction] — RTM-001 DC Fast",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.data && res.data.session_id) {",
+                  "    pm.collectionVariables.set('sessionId', res.data.session_id);",
+                  "    console.log('✅ sessionId:', res.data.session_id);",
+                  "}",
+                  "pm.test('Session started', () => pm.response.to.have.status(201));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"NL\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"RTM-001\",\n  \"evse_uid\": \"RTM-001-E1\",\n  \"connector_id\": \"C1\",\n  \"token_uid\": \"TOKEN-FLOW-001\",\n  \"auth_method\": \"AUTH_REQUEST\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "start"]
+            },
+            "description": "Step 2: Simulates OCPP StartTransaction — driver plugged CCS2 cable at Rotterdam (150kW, €0.59/kWh).\nEVSE status: AVAILABLE → CHARGING."
+          },
+          "response": []
+        },
+        {
+          "name": "③ [OCPP MeterValues] — 8 kWh (first reading)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Updated', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kwh\": 8.0,\n  \"total_cost\": 4.72\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}/update",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}", "update"]
+            },
+            "description": "Step 3a: Simulates OCPP MeterValues — first reading after ~3 min at 150kW. 8 kWh at €0.59/kWh = €4.72"
+          },
+          "response": []
+        },
+        {
+          "name": "④ [OCPP MeterValues] — 25 kWh (mid session)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Updated', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kwh\": 25.0,\n  \"total_cost\": 14.75\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}/update",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}", "update"]
+            },
+            "description": "Step 3b: Simulates OCPP MeterValues — mid-session, ~10 min in, still at full power. 25 kWh at €0.59/kWh = €14.75"
+          },
+          "response": []
+        },
+        {
+          "name": "⑤ [OCPP MeterValues] — 42 kWh (final reading)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Updated', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kwh\": 42.0,\n  \"total_cost\": 24.78\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}/update",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}", "update"]
+            },
+            "description": "Step 3c: Simulates OCPP MeterValues — final reading, battery near 80%, power tapering. 42 kWh at €0.59/kWh = €24.78"
+          },
+          "response": []
+        },
+        {
+          "name": "⑥ Complete [OCPP StopTransaction] → CDR",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Completed', () => pm.response.to.have.status(200));",
+                  "console.log('🔍 Check server console for CDR creation log');"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}/complete",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}", "complete"]
+            },
+            "description": "Step 4: Simulates OCPP StopTransaction — driver unplugged at ~80% SoC.\n\nWatch the server console — you'll see the full production chain:\n- SessionCompletedEvent published\n- Projection updated (status → COMPLETED)\n- OCPI push to eMSP logged (PUT /sessions/...)\n- Saga triggered → CreateCdrCommand dispatched\n- CDR (invoice) created with final totals\n- EVSE status: CHARGING → AVAILABLE"
+          },
+          "response": []
+        },
+        {
+          "name": "⑦ Read Final Session [OCPI GET]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('Session is COMPLETED', () => {",
+                  "    pm.expect(res.data.status).to.eql('COMPLETED');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cpo/sessions/{{sessionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["cpo", "sessions", "{{sessionId}}"]
+            },
+            "description": "Step 5: Read final session state — this is what the eMSP would see via OCPI GET /sessions.\n\nExpected: status = COMPLETED, kwh = 42, total_cost = 24.78, currency = EUR"
+          },
+          "response": []
+        },
+        {
+          "name": "⑧ Inspect Event Store",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const res = pm.response.json();",
+                  "pm.test('Has 5 events (1 start + 3 updates + 1 complete)', () => {",
+                  "    pm.expect(res.total).to.eql(5);",
+                  "});",
+                  "",
+                  "const types = res.events.map(e => e.event_type);",
+                  "console.log('Event types:', JSON.stringify(types));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/event-store/events/{{sessionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["event-store", "events", "{{sessionId}}"]
+            },
+            "description": "Step 6: Inspect all domain events for this session.\n\nExpected 5 events in order:\n1. SessionStartedEvent (v1)\n2. SessionUpdatedEvent (v2) — 8 kWh\n3. SessionUpdatedEvent (v3) — 25 kWh\n4. SessionUpdatedEvent (v4) — 42 kWh\n5. SessionCompletedEvent (v5)\n\nThis is the event-sourced history — the single source of truth."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
