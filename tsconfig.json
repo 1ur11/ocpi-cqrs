@@ -20,6 +20,32 @@
     "forceConsistentCasingInFileNames": true,
     "noImplicitAny": true,
     "strictBindCallApply": true,
-    "noFallthroughCasesInSwitch": true
+    "noFallthroughCasesInSwitch": true,
+    "paths": {
+      "@app/common": [
+        "libs/common/src"
+      ],
+      "@app/common/*": [
+        "libs/common/src/*"
+      ],
+      "@app/domain": [
+        "libs/domain/src"
+      ],
+      "@app/domain/*": [
+        "libs/domain/src/*"
+      ],
+      "@app/event-store": [
+        "libs/event-store/src"
+      ],
+      "@app/event-store/*": [
+        "libs/event-store/src/*"
+      ],
+      "@app/locations": [
+        "libs/locations/src"
+      ],
+      "@app/locations/*": [
+        "libs/locations/src/*"
+      ]
+    }
   }
 }
