@@ -1,109 +1,140 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Pool } from 'pg';
 import { StoredEvent } from './stored-event.js';
 
+/** Injection token for the pg Pool instance */
+export const PG_POOL = Symbol('PG_POOL');
+
 /**
- * In-Memory Event Store
+ * PostgreSQL Event Store
  *
- * Stores all domain events in a Map keyed by aggregate ID.
- * Each aggregate has an ordered list of events (version 1, 2, 3...).
+ * Append-only event storage backed by a PostgreSQL `events` table.
+ * Uses plain SQL via the `pg` driver — no ORM overhead.
  *
- * In production this would be PostgreSQL / EventStoreDB.
- * The interface stays the same — only the storage backend changes.
+ * Optimistic concurrency is enforced by a UNIQUE(aggregate_id, version)
+ * constraint in the database. If two concurrent writes target the same
+ * version, PostgreSQL rejects the second INSERT automatically.
+ *
+ * Only two core queries:
+ *   INSERT → append a new event
+ *   SELECT → replay events for an aggregate
  */
 @Injectable()
-export class EventStoreService {
+export class EventStoreService implements OnModuleDestroy {
   private readonly logger = new Logger(EventStoreService.name);
 
-  /** Events grouped by aggregate ID */
-  private readonly store = new Map<string, StoredEvent[]>();
+  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
 
-  /** Global sequence counter (like a DB auto-increment) */
-  private sequence = 0;
+  async onModuleDestroy(): Promise<void> {
+    await this.pool.end();
+  }
 
   /**
-   * Save a new event for an aggregate.
+   * Append a new event for an aggregate.
    *
    * @param aggregateId - The aggregate (session) ID
    * @param aggregateType - Type name (e.g. 'Session')
    * @param eventType - Event class name (e.g. 'SessionStartedEvent')
-   * @param data - The event payload
-   * @param expectedVersion - Optimistic concurrency: the version we expect the aggregate to be at
+   * @param data - The event payload (stored as JSONB)
+   * @param expectedVersion - Number of existing events we expect (0 = new aggregate)
    *
-   * @throws Error if expectedVersion doesn't match (concurrent modification)
+   * @throws Error if version conflict (UNIQUE constraint violation)
    */
-  save(
+  async save(
     aggregateId: string,
     aggregateType: string,
     eventType: string,
     data: Record<string, unknown>,
     expectedVersion: number,
-  ): StoredEvent {
-    const events = this.store.get(aggregateId) ?? [];
-    const currentVersion = events.length;
+  ): Promise<StoredEvent> {
+    const version = expectedVersion + 1;
 
-    // Optimistic concurrency check
-    if (currentVersion !== expectedVersion) {
-      throw new Error(
-        `Concurrency conflict for ${aggregateType} ${aggregateId}: ` +
-          `expected version ${expectedVersion}, but current is ${currentVersion}`,
+    try {
+      const result = await this.pool.query<StoredEvent>(
+        `INSERT INTO events (aggregate_id, aggregate_type, event_type, version, data)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id AS sequence, aggregate_id, aggregate_type, event_type, version, data, created_at`,
+        [aggregateId, aggregateType, eventType, version, JSON.stringify(data)],
       );
+
+      const storedEvent = result.rows[0];
+      // PostgreSQL returns created_at as Date object, convert to ISO string
+      storedEvent.created_at = new Date(storedEvent.created_at).toISOString();
+
+      this.logger.log(
+        `[${eventType}] aggregate=${aggregateId} version=${version} seq=${storedEvent.sequence}`,
+      );
+
+      return storedEvent;
+    } catch (error: unknown) {
+      // PostgreSQL unique_violation = code 23505
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error as { code: string }).code === '23505'
+      ) {
+        throw new Error(
+          `Concurrency conflict for ${aggregateType} ${aggregateId}: ` +
+            `version ${version} already exists`,
+        );
+      }
+      throw error;
     }
-
-    const storedEvent: StoredEvent = {
-      sequence: ++this.sequence,
-      aggregate_id: aggregateId,
-      aggregate_type: aggregateType,
-      event_type: eventType,
-      data,
-      version: currentVersion + 1,
-      created_at: new Date().toISOString(),
-    };
-
-    events.push(storedEvent);
-    this.store.set(aggregateId, events);
-
-    this.logger.log(
-      `[${eventType}] aggregate=${aggregateId} version=${storedEvent.version} seq=${storedEvent.sequence}`,
-    );
-
-    return storedEvent;
   }
 
   /**
    * Get all events for a specific aggregate, ordered by version.
    * Used to rehydrate (rebuild) an aggregate from its event history.
    */
-  getEvents(aggregateId: string): StoredEvent[] {
-    return this.store.get(aggregateId) ?? [];
+  async getEvents(aggregateId: string): Promise<StoredEvent[]> {
+    const result = await this.pool.query<StoredEvent>(
+      `SELECT id AS sequence, aggregate_id, aggregate_type, event_type, version, data, created_at
+       FROM events
+       WHERE aggregate_id = $1
+       ORDER BY version`,
+      [aggregateId],
+    );
+
+    return result.rows.map((row) => ({
+      ...row,
+      created_at: new Date(row.created_at).toISOString(),
+    }));
   }
 
   /**
-   * Get ALL events across ALL aggregates, ordered by global sequence.
+   * Get ALL events across ALL aggregates, ordered by global sequence (id).
    * Used for the demo browsing endpoint.
    */
-  getAllEvents(): StoredEvent[] {
-    const allEvents: StoredEvent[] = [];
-    for (const events of this.store.values()) {
-      allEvents.push(...events);
-    }
-    return allEvents.sort((a, b) => a.sequence - b.sequence);
+  async getAllEvents(): Promise<StoredEvent[]> {
+    const result = await this.pool.query<StoredEvent>(
+      `SELECT id AS sequence, aggregate_id, aggregate_type, event_type, version, data, created_at
+       FROM events
+       ORDER BY id`,
+    );
+
+    return result.rows.map((row) => ({
+      ...row,
+      created_at: new Date(row.created_at).toISOString(),
+    }));
   }
 
   /**
    * Get the total number of events stored.
    */
-  getEventCount(): number {
-    let count = 0;
-    for (const events of this.store.values()) {
-      count += events.length;
-    }
-    return count;
+  async getEventCount(): Promise<number> {
+    const result = await this.pool.query<{ count: string }>(
+      'SELECT COUNT(*)::int AS count FROM events',
+    );
+    return Number(result.rows[0].count);
   }
 
   /**
    * Get the number of distinct aggregates.
    */
-  getAggregateCount(): number {
-    return this.store.size;
+  async getAggregateCount(): Promise<number> {
+    const result = await this.pool.query<{ count: string }>(
+      'SELECT COUNT(DISTINCT aggregate_id)::int AS count FROM events',
+    );
+    return Number(result.rows[0].count);
   }
 }

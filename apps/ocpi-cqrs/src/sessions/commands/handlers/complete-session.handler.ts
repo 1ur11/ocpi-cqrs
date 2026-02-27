@@ -36,7 +36,7 @@ export class CompleteSessionHandler implements ICommandHandler<CompleteSessionCo
     const { session_id } = command;
 
     // 1. Load past events from store
-    const storedEvents = this.eventStore.getEvents(session_id);
+    const storedEvents = await this.eventStore.getEvents(session_id);
     if (storedEvents.length === 0) {
       throw new Error(`Session ${session_id} not found`);
     }
@@ -63,7 +63,7 @@ export class CompleteSessionHandler implements ICommandHandler<CompleteSessionCo
     const eventData = aggregate.complete();
 
     // 4. Persist new event
-    this.eventStore.save(
+    await this.eventStore.save(
       session_id,
       'Session',
       'SessionCompletedEvent',

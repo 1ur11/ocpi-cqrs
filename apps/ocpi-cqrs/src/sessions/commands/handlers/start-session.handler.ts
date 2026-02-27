@@ -74,7 +74,7 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
     });
 
     // 4. Persist event to store
-    this.eventStore.save(
+    await this.eventStore.save(
       sessionId,
       'Session',
       'SessionStartedEvent',

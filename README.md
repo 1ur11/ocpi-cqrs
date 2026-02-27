@@ -1,98 +1,153 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# OCPI CQRS — CPO-side OCPI 2.2.1 Demo
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+A **NestJS monorepo** implementing the CPO (Charge Point Operator) side of the
+[OCPI 2.2.1](https://github.com/ocpi/ocpi/releases/tag/2.2.1) protocol using
+**CQRS**, **Event Sourcing**, and **Domain-Driven Design**.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Architecture
 
-## Description
-
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
-
-```bash
-$ npm install
+```
+apps/
+  ocpi-cqrs/           — Main CPO application (sessions, CDR)
+libs/
+  common/              — OCPI response format, status codes, version
+  domain/              — Enums, aggregate, events, read-model, value objects
+  event-store/         — PostgreSQL event store (plain pg driver)
+  locations/           — Locations, EVSEs, connectors, tariffs, mock data
 ```
 
-## Compile and run the project
+### Key patterns
+
+| Pattern | Implementation |
+|---|---|
+| CQRS | `@nestjs/cqrs` — commands, queries, sagas |
+| Event Sourcing | Append-only `events` table in PostgreSQL |
+| DDD | Aggregates, value objects, domain events |
+| Optimistic Concurrency | `UNIQUE(aggregate_id, version)` DB constraint |
+
+---
+
+## Separated Connection Pools: Event Store (pg) vs TypeORM
+
+This project intentionally uses **two independent database strategies** that
+share the same PostgreSQL instance but maintain **separate connection pools**.
+
+### Why not one shared pool?
+
+| Concern | Event Store (pg) | Read Models / Locations (TypeORM) |
+|---|---|---|
+| **Access pattern** | Append-only INSERT + sequential SELECT | Full CRUD with relations, joins |
+| **Schema complexity** | Single flat table | Normalized entities with foreign keys |
+| **ORM overhead** | Unnecessary — only 2 SQL queries ever needed | Valuable — entity mapping, migrations, relations |
+| **Connection behaviour** | Fast, sub-millisecond queries | Potentially longer transactions (joins, eager loading) |
+| **Tuning** | Optimise for high-throughput small writes | Optimise for read-heavy query patterns |
+
+### How it works in practice
+
+```
+┌─────────────────────────────────────────────────┐
+│                  NestJS App                      │
+│                                                  │
+│  ┌──────────────────┐   ┌─────────────────────┐ │
+│  │ EventStoreModule │   │   TypeOrmModule      │ │
+│  │                  │   │                      │ │
+│  │  PG_POOL (pg)    │   │  DataSource (TypeORM)│ │
+│  │  max: 10 conns   │   │  max: 10 conns       │ │
+│  │  plain SQL only  │   │  entities, repos     │ │
+│  └────────┬─────────┘   └──────────┬──────────┘ │
+│           │                        │             │
+└───────────┼────────────────────────┼─────────────┘
+            │                        │
+            ▼                        ▼
+     ┌──────────────────────────────────────┐
+     │         PostgreSQL 16                │
+     │                                      │
+     │  events table    locations, tariffs  │
+     │  (append-only)   (CRUD + relations)  │
+     └──────────────────────────────────────┘
+```
+
+### Benefits of separation
+
+1. **Isolation** — a surge in event writes cannot starve location queries
+   (and vice versa). Each pool has its own `max` connections.
+
+2. **Independent tuning** — the event store pool can be kept small and fast
+   (`max: 10`, no idle minimum), while TypeORM's pool can be sized for
+   read-heavy workloads with connection warming.
+
+3. **No ORM overhead on the hot path** — event sourcing runs raw SQL via the
+   `pg` driver. No entity hydration, no change tracking, no query builder.
+   Just `INSERT` and `SELECT ... ORDER BY version`.
+
+4. **Encapsulation** — the raw `Pool` is private to `EventStoreModule`.
+   Other modules only see `EventStoreService`. Nobody can run arbitrary SQL
+   against the event stream.
+
+5. **Lifecycle ownership** — each module creates and destroys its own pool.
+   `EventStoreService.onModuleDestroy()` closes the pg pool;
+   `TypeOrmModule` manages its `DataSource` independently.
+
+6. **Testability** — mock `PG_POOL` with a fake in tests without affecting
+   TypeORM, and vice versa.
+
+### Pool behaviour (pg driver)
+
+The `pg` Pool creates connections **lazily** (not eagerly):
+
+```
+App starts       → Pool created, 0 connections open
+1st query        → Opens connection #1, uses it, returns to idle pool
+No traffic 10s   → Idle connections auto-close (idleTimeoutMillis)
+Burst of 10      → Opens up to max:10 connections
+11th concurrent  → Waits in queue until one finishes
+App shuts down   → onModuleDestroy() calls pool.end()
+```
+
+Both pools are **NestJS singletons** — created once at startup, reused across
+all requests, destroyed on shutdown.
+
+---
+
+## Quick Start
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Start PostgreSQL
+docker compose up -d
+
+# 3. Run the app
+npm run start:dev
+
+# 4. Test the flow
+# Start session → Update → Complete → CDR
+curl -X POST http://localhost:3000/cpo/sessions/start \
+  -H "Content-Type: application/json" \
+  -d '{"location_id":"LOC-NL-AMS-001","evse_uid":"NL-TNM-EAMS001-1","connector_id":"1","auth_method":"WHITELIST","token_uid":"NL-TNM-TOK-00001"}'
+```
+
+## Project Setup
+
+```bash
+npm install
+```
+
+## Run
 
 ```bash
 # development
-$ npm run start
+npm run start:dev
 
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+# production
+npm run start:prod
 ```
 
-## Run tests
+## Tech Stack
 
-```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
-```
-
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+- **NestJS 11** — monorepo mode with webpack
+- **@nestjs/cqrs** — command/query/event bus
+- **PostgreSQL 16** — event store (pg driver) + future read models (TypeORM)
+- **Docker Compose** — local PostgreSQL
+- **TypeScript** — nodenext module resolution, ES2023 target

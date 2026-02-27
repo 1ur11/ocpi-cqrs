@@ -16,12 +16,14 @@ export class EventStoreController {
    * Browse ALL events across ALL aggregates (ordered by global sequence).
    */
   @Get('events')
-  getAllEvents() {
-    return {
-      total: this.eventStore.getEventCount(),
-      aggregates: this.eventStore.getAggregateCount(),
-      events: this.eventStore.getAllEvents(),
-    };
+  async getAllEvents() {
+    const [total, aggregates, events] = await Promise.all([
+      this.eventStore.getEventCount(),
+      this.eventStore.getAggregateCount(),
+      this.eventStore.getAllEvents(),
+    ]);
+
+    return { total, aggregates, events };
   }
 
   /**
@@ -29,8 +31,8 @@ export class EventStoreController {
    * Browse events for a specific aggregate (session).
    */
   @Get('events/:aggregateId')
-  getEventsByAggregate(@Param('aggregateId') aggregateId: string) {
-    const events = this.eventStore.getEvents(aggregateId);
+  async getEventsByAggregate(@Param('aggregateId') aggregateId: string) {
+    const events = await this.eventStore.getEvents(aggregateId);
     return {
       aggregate_id: aggregateId,
       total: events.length,

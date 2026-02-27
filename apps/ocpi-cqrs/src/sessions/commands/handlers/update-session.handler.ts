@@ -33,7 +33,7 @@ export class UpdateSessionHandler implements ICommandHandler<UpdateSessionComman
     const { session_id, kwh, total_cost } = command;
 
     // 1. Load past events from store
-    const storedEvents = this.eventStore.getEvents(session_id);
+    const storedEvents = await this.eventStore.getEvents(session_id);
     if (storedEvents.length === 0) {
       throw new Error(`Session ${session_id} not found`);
     }
@@ -60,7 +60,7 @@ export class UpdateSessionHandler implements ICommandHandler<UpdateSessionComman
     const eventData = aggregate.update({ kwh, total_cost });
 
     // 4. Persist new event
-    this.eventStore.save(
+    await this.eventStore.save(
       session_id,
       'Session',
       'SessionUpdatedEvent',
