@@ -23,7 +23,7 @@ export class GetAllSessionsHandler implements IQueryHandler<GetAllSessionsQuery>
   constructor(private readonly projection: SessionProjectionHandler) {}
 
   async execute(_query: GetAllSessionsQuery): Promise<SessionReadModel[]> {
-    this.logger.debug(`Query: get all sessions`);
+    this.logger.debug('Query: get all sessions');
     return this.projection.findAll();
   }
 }

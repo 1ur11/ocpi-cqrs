@@ -2,17 +2,15 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
 import { EventStoreService, PG_POOL } from './event-store.service.js';
-import { EventStoreController } from './event-store.controller.js';
 
 /**
  * Event Store Module
  *
- * Provides PostgreSQL-backed event storage and a browsing endpoint.
+ * Provides PostgreSQL-backed event storage.
  * Creates a pg Pool using connection params from ConfigService (.env).
  * EventStoreService is exported so other modules (Sessions) can inject it.
  */
 @Module({
-  controllers: [EventStoreController],
   providers: [
     {
       provide: PG_POOL,

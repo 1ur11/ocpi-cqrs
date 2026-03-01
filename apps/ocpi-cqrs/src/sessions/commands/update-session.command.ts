@@ -1,4 +1,4 @@
-import { ICommand } from '@nestjs/cqrs';
+import { Command } from '@nestjs/cqrs';
 
 /**
  * Command: Update a running charging session with new meter values.
@@ -6,10 +6,12 @@ import { ICommand } from '@nestjs/cqrs';
  * Dispatched when new energy/cost data arrives from the charge point.
  * Handled by UpdateSessionHandler → rehydrates aggregate → produces SessionUpdatedEvent.
  */
-export class UpdateSessionCommand implements ICommand {
+export class UpdateSessionCommand extends Command<void> {
   constructor(
     public readonly session_id: string,
     public readonly kwh: number,
     public readonly total_cost: number,
-  ) {}
+  ) {
+    super();
+  }
 }

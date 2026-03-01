@@ -1,4 +1,4 @@
-import { ICommand } from '@nestjs/cqrs';
+import { Command } from '@nestjs/cqrs';
 import { AuthMethod } from '@app/domain';
 
 /**
@@ -7,7 +7,7 @@ import { AuthMethod } from '@app/domain';
  * Dispatched when eMSP sends a start request (simulated via Postman).
  * Handled by StartSessionHandler → creates aggregate → produces SessionStartedEvent.
  */
-export class StartSessionCommand implements ICommand {
+export class StartSessionCommand extends Command<string> {
   constructor(
     public readonly country_code: string,
     public readonly party_id: string,
@@ -16,6 +16,7 @@ export class StartSessionCommand implements ICommand {
     public readonly connector_id: string,
     public readonly token_uid: string,
     public readonly auth_method: AuthMethod,
-    public readonly currency?: string,
-  ) {}
+  ) {
+    super();
+  }
 }

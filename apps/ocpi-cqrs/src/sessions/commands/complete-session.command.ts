@@ -1,4 +1,4 @@
-import { ICommand } from '@nestjs/cqrs';
+import { Command } from '@nestjs/cqrs';
 
 /**
  * Command: Complete a charging session.
@@ -6,6 +6,8 @@ import { ICommand } from '@nestjs/cqrs';
  * Dispatched when charging finishes.
  * Handled by CompleteSessionHandler → rehydrates aggregate → produces SessionCompletedEvent.
  */
-export class CompleteSessionCommand implements ICommand {
-  constructor(public readonly session_id: string) {}
+export class CompleteSessionCommand extends Command<void> {
+  constructor(public readonly session_id: string) {
+    super();
+  }
 }

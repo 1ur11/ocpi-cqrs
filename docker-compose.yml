@@ -13,5 +13,17 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
 
+  mongodb:
+    image: mongo:7-jammy
+    container_name: ocpi-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: ocpi
+    volumes:
+      - mongodata:/data/db
+
 volumes:
   pgdata:
+  mongodata:

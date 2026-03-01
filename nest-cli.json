@@ -46,6 +46,15 @@
         "tsConfigPath": "libs/locations/tsconfig.lib.json"
       }
     },
+    "tariffs": {
+      "type": "library",
+      "root": "libs/tariffs",
+      "entryFile": "index",
+      "sourceRoot": "libs/tariffs/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/tariffs/tsconfig.lib.json"
+      }
+    },
     "ocpi-cqrs": {
       "type": "application",
       "root": "apps/ocpi-cqrs",

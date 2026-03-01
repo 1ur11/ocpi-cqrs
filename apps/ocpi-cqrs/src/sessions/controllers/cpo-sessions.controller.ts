@@ -80,7 +80,7 @@ export class CpoSessionsController {
     );
 
     try {
-      const sessionId = await this.commandBus.execute(
+      const sessionId = await this.commandBus.execute<string>(
         new StartSessionCommand(
           dto.country_code,
           dto.party_id,
@@ -89,7 +89,6 @@ export class CpoSessionsController {
           dto.connector_id,
           dto.token_uid,
           dto.auth_method,
-          dto.currency ?? 'EUR',
         ),
       );
 
@@ -185,7 +184,9 @@ export class CpoSessionsController {
   async getAllSessions(): Promise<OcpiResponse<SessionReadModel[]>> {
     this.logger.log('GET /cpo/sessions');
 
-    const sessions = await this.queryBus.execute(new GetAllSessionsQuery());
+    const sessions = await this.queryBus.execute<SessionReadModel[]>(
+      new GetAllSessionsQuery(),
+    );
     return ocpiSuccess(sessions);
   }
 
@@ -200,7 +201,9 @@ export class CpoSessionsController {
   ): Promise<OcpiResponse<SessionReadModel>> {
     this.logger.log(`GET /cpo/sessions/${sessionId}`);
 
-    const session = await this.queryBus.execute(new GetSessionQuery(sessionId));
+    const session = await this.queryBus.execute<SessionReadModel | null>(
+      new GetSessionQuery(sessionId),
+    );
 
     if (!session) {
       throw new NotFoundException(

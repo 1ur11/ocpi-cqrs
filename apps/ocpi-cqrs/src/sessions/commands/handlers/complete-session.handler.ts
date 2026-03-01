@@ -1,5 +1,5 @@
 import { CommandHandler, ICommandHandler, EventBus } from '@nestjs/cqrs';
-import { Logger } from '@nestjs/common';
+import { Inject, Logger } from '@nestjs/common';
 import { CompleteSessionCommand } from '../complete-session.command.js';
 import {
   SessionAggregate,
@@ -8,8 +8,8 @@ import {
   SessionCompletedData,
 } from '@app/domain';
 import { SessionCompletedEvent } from '@app/domain';
+import { ILocationRepository } from '@app/domain';
 import { EventStoreService } from '@app/event-store';
-import { LocationService, EvseStatus } from '@app/locations';
 
 /**
  * Handles CompleteSessionCommand.
@@ -21,6 +21,7 @@ import { LocationService, EvseStatus } from '@app/locations';
  * 4. Save new event to EventStore
  * 5. Publish SessionCompletedEvent to EventBus
  *    → This triggers the Saga which dispatches CreateCdrCommand
+ * 6. Release EVSE back to AVAILABLE
  */
 @CommandHandler(CompleteSessionCommand)
 export class CompleteSessionHandler implements ICommandHandler<CompleteSessionCommand> {
@@ -29,7 +30,8 @@ export class CompleteSessionHandler implements ICommandHandler<CompleteSessionCo
   constructor(
     private readonly eventStore: EventStoreService,
     private readonly eventBus: EventBus,
-    private readonly locationService: LocationService,
+    @Inject(ILocationRepository)
+    private readonly locationRepo: ILocationRepository,
   ) {}
 
   async execute(command: CompleteSessionCommand): Promise<void> {
@@ -75,18 +77,17 @@ export class CompleteSessionHandler implements ICommandHandler<CompleteSessionCo
     const event = new SessionCompletedEvent(eventData);
     this.eventBus.publish(event);
 
-    // 6. Mark EVSE as AVAILABLE again (physical state)
+    // 6. Release EVSE back to AVAILABLE
     const startEvent = storedEvents.find(
       (e) => e.event_type === 'SessionStartedEvent',
     );
     if (startEvent) {
       const startData = startEvent.data as unknown as SessionStartedData;
-      this.locationService.setEvseStatus(
+      await this.locationRepo.releaseEvse(
         startData.country_code,
         startData.party_id,
         startData.location_id,
         startData.evse_uid,
-        EvseStatus.AVAILABLE,
       );
     }
 

@@ -1,25 +1,25 @@
 import { CommandHandler, ICommandHandler, EventBus } from '@nestjs/cqrs';
-import { Logger } from '@nestjs/common';
+import { Inject, Logger } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { StartSessionCommand } from '../start-session.command.js';
 import { SessionAggregate } from '@app/domain';
 import { SessionStartedEvent } from '@app/domain';
+import { ILocationRepository, ITariffRepository } from '@app/domain';
 import { EventStoreService } from '@app/event-store';
-import { LocationService, EvseStatus } from '@app/locations';
-import { SessionProjectionHandler } from '../../events/handlers/session-projection.handler.js';
 
 /**
  * Handles StartSessionCommand.
  *
  * Flow:
- * 1. Validate location/EVSE/connector against known CPO locations
- * 2. Resolve currency from tariff (no need to pass it in the request)
- * 3. Generate a new session ID (UUID)
- * 4. Create a fresh SessionAggregate
- * 5. Call aggregate.start() → get SessionStartedData
- * 6. Save event to EventStore
- * 7. Publish SessionStartedEvent to EventBus
- * 8. Return the session ID
+ * 1. Validate location/EVSE/connector exist in PostgreSQL
+ * 2. Resolve tariff → currency from connector's tariff_id
+ * 3. Atomically lock EVSE (prevents race conditions)
+ * 4. Generate a new session ID (UUID)
+ * 5. Create a fresh SessionAggregate
+ * 6. Call aggregate.start() → get SessionStartedData
+ * 7. Save event to EventStore
+ * 8. Publish SessionStartedEvent to EventBus
+ * 9. Return the session ID
  */
 @CommandHandler(StartSessionCommand)
 export class StartSessionHandler implements ICommandHandler<StartSessionCommand> {
@@ -28,39 +28,86 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
   constructor(
     private readonly eventStore: EventStoreService,
     private readonly eventBus: EventBus,
-    private readonly locationService: LocationService,
-    private readonly projection: SessionProjectionHandler,
+    @Inject(ILocationRepository)
+    private readonly locationRepo: ILocationRepository,
+    @Inject(ITariffRepository)
+    private readonly tariffRepo: ITariffRepository,
   ) {}
 
   async execute(command: StartSessionCommand): Promise<string> {
-    // 1. Validate location exists and resolve tariff → currency
-    const { currency } = this.locationService.validateAndResolve(
+    // 1. Validate location exists
+    const location = await this.locationRepo.findLocation(
+      command.country_code,
+      command.party_id,
+      command.location_id,
+    );
+    if (!location) {
+      throw new Error(
+        `Location ${command.location_id} not found for ${command.country_code}/${command.party_id}`,
+      );
+    }
+
+    // 2. Validate EVSE exists
+    const evse = await this.locationRepo.findEvse(
+      command.country_code,
+      command.party_id,
+      command.location_id,
+      command.evse_uid,
+    );
+    if (!evse) {
+      throw new Error(
+        `EVSE ${command.evse_uid} not found at location ${command.location_id}`,
+      );
+    }
+
+    // 3. Validate connector exists
+    const connector = await this.locationRepo.findConnector(
       command.country_code,
       command.party_id,
       command.location_id,
       command.evse_uid,
       command.connector_id,
     );
-
-    // 2. Check if EVSE already has an active session (one plug = one car)
-    const activeSession = this.projection.findActiveByEvse(
-      command.location_id,
-      command.evse_uid,
-    );
-    if (activeSession) {
+    if (!connector) {
       throw new Error(
-        `EVSE ${command.evse_uid} at ${command.location_id} is already in use. ` +
-          `Active session: ${activeSession.id} (started ${activeSession.start_date_time}). ` +
-          `Complete or wait for the current session to finish.`,
+        `Connector ${command.connector_id} not found on EVSE ${command.evse_uid}`,
       );
+    }
+
+    // 4. Resolve tariff → currency
+    let currency = 'EUR'; // default fallback
+    if (connector.tariff_id) {
+      const tariff = await this.tariffRepo.findByKey(
+        command.country_code,
+        command.party_id,
+        connector.tariff_id,
+      );
+      if (tariff) {
+        currency = tariff.currency;
+      }
     }
 
     const sessionId = uuidv4();
 
-    // 2. Create fresh aggregate (no prior events)
+    // 5. Atomically lock EVSE — prevents race conditions
+    const locked = await this.locationRepo.lockEvse(
+      command.country_code,
+      command.party_id,
+      command.location_id,
+      command.evse_uid,
+      sessionId,
+    );
+    if (!locked) {
+      throw new Error(
+        `EVSE ${command.evse_uid} at ${command.location_id} is not available for charging. ` +
+          `It may already have an active session or be out of service.`,
+      );
+    }
+
+    // 6. Create fresh aggregate (no prior events)
     const aggregate = new SessionAggregate();
 
-    // 3. Execute domain logic — currency comes from tariff, not from request
+    // 7. Execute domain logic — currency comes from tariff, not from request
     const eventData = aggregate.start({
       session_id: sessionId,
       country_code: command.country_code,
@@ -73,7 +120,7 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
       currency,
     });
 
-    // 4. Persist event to store
+    // 8. Persist event to store
     await this.eventStore.save(
       sessionId,
       'Session',
@@ -82,18 +129,9 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
       0, // expectedVersion: 0 (new aggregate, no prior events)
     );
 
-    // 5. Publish to EventBus → triggers event handlers + sagas
+    // 9. Publish to EventBus → triggers event handlers + sagas
     const event = new SessionStartedEvent(eventData);
     this.eventBus.publish(event);
-
-    // 6. Mark EVSE as CHARGING (physical state)
-    this.locationService.setEvseStatus(
-      command.country_code,
-      command.party_id,
-      command.location_id,
-      command.evse_uid,
-      EvseStatus.CHARGING,
-    );
 
     this.logger.log(
       `Session ${sessionId} started at location ${command.location_id}`,

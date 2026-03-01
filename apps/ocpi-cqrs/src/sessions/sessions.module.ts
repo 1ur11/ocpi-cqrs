@@ -1,7 +1,15 @@
 import { Module } from '@nestjs/common';
 import { CqrsModule } from '@nestjs/cqrs';
+import { MongooseModule } from '@nestjs/mongoose';
 import { EventStoreModule } from '@app/event-store';
 import { LocationsModule } from '@app/locations';
+import { TariffsModule } from '@app/tariffs';
+
+// Mongoose schema
+import {
+  SessionProjection,
+  SessionProjectionSchema,
+} from './schemas/session.schema.js';
 
 // Command handlers (write side)
 import {
@@ -56,7 +64,11 @@ import { CpoSessionsController } from './controllers/cpo-sessions.controller.js'
   imports: [
     CqrsModule, // Provides CommandBus, EventBus, QueryBus
     EventStoreModule, // Provides EventStoreService
-    LocationsModule, // Provides LocationService (validates locations, resolves tariffs)
+    LocationsModule, // Provides ILocationRepository (validates locations, locks EVSEs)
+    TariffsModule, // Provides ITariffRepository (resolves tariff → currency)
+    MongooseModule.forFeature([
+      { name: SessionProjection.name, schema: SessionProjectionSchema },
+    ]),
   ],
   controllers: [CpoSessionsController],
   providers: [

@@ -1,5 +1,5 @@
 import { Controller, Get, Param } from '@nestjs/common';
-import { EventStoreService } from './event-store.service.js';
+import { EventStoreService } from '@app/event-store';
 
 /**
  * Event Store Controller — Demo browsing endpoint.

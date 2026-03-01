@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Saga, ICommand, ofType } from '@nestjs/cqrs';
-import { Observable, map } from 'rxjs';
+import { Observable, mergeMap, from } from 'rxjs';
 import { SessionCompletedEvent } from '@app/domain';
 import { CreateCdrCommand } from '../../cdr/commands/create-cdr.command.js';
 import { SessionProjectionHandler } from '../events/handlers/session-projection.handler.js';
@@ -41,31 +41,40 @@ export class SessionSaga {
    *
    * events$ receives ALL events in the system.
    * ofType() filters to only SessionCompletedEvent.
-   * map() transforms each event into a CreateCdrCommand.
+   * mergeMap() handles the async MongoDB lookup, then emits the command.
    * NestJS dispatches the returned command to CommandBus automatically.
    */
   @Saga()
   sessionCompleted = (events$: Observable<unknown>): Observable<ICommand> => {
     return events$.pipe(
       ofType(SessionCompletedEvent),
-      map((event: SessionCompletedEvent) => {
-        this.logger.log(
-          `🔄 Saga triggered: session ${event.data.session_id} completed → creating CDR`,
-        );
-
-        // Get currency from the read model (it's not on SessionCompletedData)
-        const session = this.projection.findById(event.data.session_id);
-        const currency = session?.currency ?? 'EUR';
-
-        return new CreateCdrCommand(
-          event.data.session_id,
-          event.data.kwh,
-          event.data.total_cost,
-          event.data.end_date_time,
-          event.data.charging_periods,
-          currency,
-        );
-      }),
+      mergeMap((event: SessionCompletedEvent) =>
+        from(this.buildCdrCommand(event)),
+      ),
     );
   };
+
+  /**
+   * Async helper — reads currency from MongoDB projection, builds command.
+   */
+  private async buildCdrCommand(
+    event: SessionCompletedEvent,
+  ): Promise<CreateCdrCommand> {
+    this.logger.log(
+      `🔄 Saga triggered: session ${event.data.session_id} completed → creating CDR`,
+    );
+
+    // Get currency from the read model (it's not on SessionCompletedData)
+    const session = await this.projection.findById(event.data.session_id);
+    const currency = session?.currency ?? 'EUR';
+
+    return new CreateCdrCommand(
+      event.data.session_id,
+      event.data.kwh,
+      event.data.total_cost,
+      event.data.end_date_time,
+      event.data.charging_periods,
+      currency,
+    );
+  }
 }

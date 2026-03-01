@@ -21,7 +21,7 @@ export class GetSessionHandler implements IQueryHandler<GetSessionQuery> {
 
   constructor(private readonly projection: SessionProjectionHandler) {}
 
-  async execute(query: GetSessionQuery): Promise<SessionReadModel | undefined> {
+  async execute(query: GetSessionQuery): Promise<SessionReadModel | null> {
     this.logger.debug(`Query: get session ${query.sessionId}`);
     return this.projection.findById(query.sessionId);
   }

@@ -53,9 +53,6 @@ export class StartSessionDto {
 
   /** How the driver authenticated */
   auth_method!: AuthMethod;
-
-  /** ISO-4217 currency code — auto-resolved from tariff if not provided */
-  currency?: string;
 }
 
 /**
