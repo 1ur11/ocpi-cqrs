@@ -40,7 +40,7 @@ export class EmspNotificationHandler implements IEventHandler<
         break;
 
       case 'SessionUpdatedEvent': {
-        const updated = event as SessionUpdatedEvent;
+        const updated = event;
         this.logger.log(
           `📤 → eMSP PUSH: Session ${sessionId} updated ` +
             `(${updated.data.kwh} kWh, €${updated.data.total_cost})`,

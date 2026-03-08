@@ -63,6 +63,24 @@
       "compilerOptions": {
         "tsConfigPath": "apps/ocpi-cqrs/tsconfig.app.json"
       }
+    },
+    "ocpp-simulator": {
+      "type": "application",
+      "root": "apps/ocpp-simulator",
+      "entryFile": "main",
+      "sourceRoot": "apps/ocpp-simulator/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/ocpp-simulator/tsconfig.app.json"
+      }
+    },
+    "rmq": {
+      "type": "library",
+      "root": "libs/rmq",
+      "entryFile": "index",
+      "sourceRoot": "libs/rmq/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/rmq/tsconfig.lib.json"
+      }
     }
   }
 }

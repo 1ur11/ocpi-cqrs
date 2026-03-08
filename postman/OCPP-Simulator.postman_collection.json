@@ -1,0 +1,271 @@
+{
+  "info": {
+    "name": "OCPP Simulator",
+    "description": "Postman collection for the OCPP Simulator app.\n\nSimulates EV charging sessions by generating car data and sending commands to the OCPI backend via RabbitMQ.\n\n## How It Works\n1. **POST /simulate/start** — Pick a charger + optionally specify car data → simulator generates a car, starts a session via RMQ, and runs a charging loop with periodic meter updates.\n2. **GET /simulate/active** — See all running simulations with real-time SoC.\n3. **POST /simulate/:id/stop** — Stop a simulation early (sends complete to OCPI).\n4. **GET /simulate/models** — List available EV models for the `car_model` field.\n\n## Prerequisites\n- OCPI CQRS app running on port 3000 (with RMQ consumer)\n- RabbitMQ running on port 5672 (`docker compose up rabbitmq`)\n- Simulator running on port 3001 (`npm run start:simulator:dev`)\n\n## Available Chargers (from seed data)\n| Location | EVSE | Connector | Type | Power |\n|---|---|---|---|---|\n| AMS-001 | AMS-001-E1 | C1 | AC 22kW | €0.35/kWh |\n| RTM-001 | RTM-001-E1 | C1 | DC 150kW CCS | €0.59/kWh |\n| RTM-001 | RTM-001-E2 | C1 | DC 150kW CHAdeMO | €0.59/kWh |\n| UTR-001 | UTR-001-E1 | C1 | DC 350kW CCS | €0.69/kWh |\n| UTR-001 | UTR-001-E2 | C1 | DC 350kW CCS | €0.69/kWh |\n| DUS-001 | DUS-001-E1 | C1 | AC 22kW | €0.45/kWh |\n\n## Variables\n- `simulatorUrl` — Simulator base URL (default: http://localhost:3001)\n- `transactionId` — Auto-captured from start simulation response",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "simulatorUrl",
+      "value": "http://localhost:3001",
+      "type": "string"
+    },
+    {
+      "key": "transactionId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1 — EV Models",
+      "description": "Browse available EV models that the simulator can generate.",
+      "item": [
+        {
+          "name": "List EV Models",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{simulatorUrl}}/simulate/models",
+              "host": ["{{simulatorUrl}}"],
+              "path": ["simulate", "models"]
+            },
+            "description": "Returns all EV models the simulator knows about.\n\nUse the `model` field in the start request to pick a specific car.\nIf omitted, a random model is chosen.\n\nModels include:\n- Tesla Model 3 LR (75 kWh, 250kW DC)\n- VW ID.4 (77 kWh, 135kW DC)\n- Hyundai Ioniq 5 (72.6 kWh, 220kW DC)\n- BMW iX3 (74 kWh, 150kW DC)\n- Renault Megane E-Tech (60 kWh, 130kW DC)\n- Peugeot e-308 (54 kWh, 100kW DC)\n- Mercedes EQA 250 (66.5 kWh, 100kW DC)\n- Kia EV6 LR (77.4 kWh, 240kW DC)"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2 — Start Simulation",
+      "description": "Start a charging simulation. The simulator generates a car (or uses your overrides), sends a start command to OCPI via RMQ, then runs periodic meter updates until the target SoC is reached.",
+      "item": [
+        {
+          "name": "Start — Random Car at Amsterdam AC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.transaction_id) {",
+                  "    pm.collectionVariables.set('transactionId', json.transaction_id);",
+                  "    console.log('Captured transactionId:', json.transaction_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"NL\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"AMS-001\",\n  \"evse_uid\": \"AMS-001-E1\",\n  \"connector_id\": \"C1\"\n}"
+            },
+            "url": {
+              "raw": "{{simulatorUrl}}/simulate/start",
+              "host": ["{{simulatorUrl}}"],
+              "path": ["simulate", "start"]
+            },
+            "description": "Start simulation with a **random car** at Amsterdam AC 22kW charger.\n\nOnly location fields are required. The simulator will:\n- Pick a random EV model\n- Generate random battery level (10–60%)\n- Generate random target SoC (80–100%)\n- Generate a random token UID\n- Start session via RMQ → OCPI app\n- Begin periodic meter updates every 5 seconds\n\nThe `transaction_id` is auto-captured for use in subsequent requests."
+          },
+          "response": []
+        },
+        {
+          "name": "Start — Specific Car at Rotterdam DC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.transaction_id) {",
+                  "    pm.collectionVariables.set('transactionId', json.transaction_id);",
+                  "    console.log('Captured transactionId:', json.transaction_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"NL\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"RTM-001\",\n  \"evse_uid\": \"RTM-001-E1\",\n  \"connector_id\": \"C1\",\n  \"car_model\": \"Tesla Model 3 LR\",\n  \"battery_level\": 20,\n  \"target_soc\": 80,\n  \"connector_power_kw\": 150,\n  \"tariff_price_per_kwh\": 0.59\n}"
+            },
+            "url": {
+              "raw": "{{simulatorUrl}}/simulate/start",
+              "host": ["{{simulatorUrl}}"],
+              "path": ["simulate", "start"]
+            },
+            "description": "Start simulation with a **Tesla Model 3 LR** at Rotterdam DC 150kW fast charger.\n\nAll car parameters specified:\n- Car: Tesla Model 3 LR (75 kWh battery, max 250kW DC)\n- Battery level: 20% → Target: 80%\n- Connector power: 150kW (effective = min(250, 150) = 150kW)\n- Tariff: €0.59/kWh\n\nEnergy needed: 75 × (80-20)/100 = 45 kWh\nEstimated time: 45/150 = 0.3 hours = 18 minutes"
+          },
+          "response": []
+        },
+        {
+          "name": "Start — Utrecht Ultra-Fast DC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.transaction_id) {",
+                  "    pm.collectionVariables.set('transactionId', json.transaction_id);",
+                  "    console.log('Captured transactionId:', json.transaction_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"NL\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"UTR-001\",\n  \"evse_uid\": \"UTR-001-E1\",\n  \"connector_id\": \"C1\",\n  \"car_model\": \"Kia EV6 LR\",\n  \"battery_level\": 15,\n  \"target_soc\": 80,\n  \"connector_power_kw\": 350,\n  \"tariff_price_per_kwh\": 0.69,\n  \"tick_interval_ms\": 3000,\n  \"simulated_minutes_per_tick\": 3\n}"
+            },
+            "url": {
+              "raw": "{{simulatorUrl}}/simulate/start",
+              "host": ["{{simulatorUrl}}"],
+              "path": ["simulate", "start"]
+            },
+            "description": "Start simulation with a **Kia EV6 LR** at Utrecht ultra-fast 350kW DC.\n\nFast ticks for quicker demo:\n- tick_interval_ms: 3000 (3 seconds between updates)\n- simulated_minutes_per_tick: 3 (each tick = 3 simulated minutes)\n\nCar: Kia EV6 LR (77.4 kWh, max 240kW DC)\nEffective speed: min(240, 350) = 240kW\nEnergy needed: 77.4 × (80-15)/100 = 50.31 kWh"
+          },
+          "response": []
+        },
+        {
+          "name": "Start — Düsseldorf Germany AC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.transaction_id) {",
+                  "    pm.collectionVariables.set('transactionId', json.transaction_id);",
+                  "    console.log('Captured transactionId:', json.transaction_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"DE\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"DUS-001\",\n  \"evse_uid\": \"DUS-001-E1\",\n  \"connector_id\": \"C1\",\n  \"car_model\": \"Renault Megane E-Tech\",\n  \"battery_level\": 40,\n  \"target_soc\": 90,\n  \"connector_power_kw\": 22,\n  \"tariff_price_per_kwh\": 0.45\n}"
+            },
+            "url": {
+              "raw": "{{simulatorUrl}}/simulate/start",
+              "host": ["{{simulatorUrl}}"],
+              "path": ["simulate", "start"]
+            },
+            "description": "Start simulation with a **Renault Megane E-Tech** at Düsseldorf AC 22kW.\n\nCross-border scenario (Germany, DE).\nCar: Renault Megane E-Tech (60 kWh, max 22kW AC)\nEffective speed: min(22, 22) = 22kW\nEnergy needed: 60 × (90-40)/100 = 30 kWh\nTariff: €0.45/kWh (German AC tariff)"
+          },
+          "response": []
+        },
+        {
+          "name": "Start — Minimal (fully random)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json.transaction_id) {",
+                  "    pm.collectionVariables.set('transactionId', json.transaction_id);",
+                  "    console.log('Captured transactionId:', json.transaction_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"country_code\": \"NL\",\n  \"party_id\": \"GCN\",\n  \"location_id\": \"AMS-001\",\n  \"evse_uid\": \"AMS-001-E1\",\n  \"connector_id\": \"C1\"\n}"
+            },
+            "url": {
+              "raw": "{{simulatorUrl}}/simulate/start",
+              "host": ["{{simulatorUrl}}"],
+              "path": ["simulate", "start"]
+            },
+            "description": "Start simulation with **only required fields**.\n\nEverything else is randomly generated:\n- Random EV model from the 8 available\n- Random battery level (10–60%)\n- Random target SoC (80–100%)\n- Random token UID\n- Default auth method: WHITELIST\n- Default tick: 5 seconds / 5 simulated minutes\n- Default tariff: €0.35/kWh"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3 — Monitor & Control",
+      "description": "Monitor running simulations and stop them if needed.",
+      "item": [
+        {
+          "name": "List Active Simulations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{simulatorUrl}}/simulate/active",
+              "host": ["{{simulatorUrl}}"],
+              "path": ["simulate", "active"]
+            },
+            "description": "Returns all currently running simulations.\n\nEach entry shows:\n- `transaction_id` — the OCPP transaction ID\n- `car_model` — which EV is charging\n- `current_kwh` — energy delivered so far\n- `current_soc_pct` — current battery percentage\n- `target_soc` — when charging will stop\n\nEmpty array means no simulations are running."
+          },
+          "response": []
+        },
+        {
+          "name": "Stop Simulation",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{simulatorUrl}}/simulate/{{transactionId}}/stop",
+              "host": ["{{simulatorUrl}}"],
+              "path": ["simulate", "{{transactionId}}", "stop"]
+            },
+            "description": "Stop a running simulation early.\n\nUses the `transactionId` variable auto-captured from the start request.\nSends a complete command to the OCPI app via RMQ.\n\nThe EVSE will be released back to AVAILABLE status.\nA CDR will still be created via the saga for the energy delivered so far."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

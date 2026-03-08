@@ -12,6 +12,9 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/apps/ocpi-cqrs/main",
+    "start:simulator": "nest start ocpp-simulator",
+    "start:simulator:dev": "nest start ocpp-simulator --watch",
+    "build:simulator": "nest build ocpp-simulator",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest",
     "test:watch": "jest --watch",
@@ -24,9 +27,12 @@
     "@nestjs/config": "^4.0.3",
     "@nestjs/core": "^11.0.1",
     "@nestjs/cqrs": "^11.0.3",
+    "@nestjs/microservices": "^11.1.16",
     "@nestjs/mongoose": "^11.0.4",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/typeorm": "^11.0.0",
+    "amqp-connection-manager": "^5.0.0",
+    "amqplib": "^0.10.9",
     "mongoose": "^9.2.3",
     "pg": "^8.19.0",
     "reflect-metadata": "^0.2.2",
@@ -40,6 +46,7 @@
     "@nestjs/cli": "^11.0.0",
     "@nestjs/schematics": "^11.0.0",
     "@nestjs/testing": "^11.0.1",
+    "@types/amqplib": "^0.10.8",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^22.10.7",
@@ -85,7 +92,9 @@
       "^@app/common(|/.*)$": "<rootDir>/libs/common/src/$1",
       "^@app/domain(|/.*)$": "<rootDir>/libs/domain/src/$1",
       "^@app/event-store(|/.*)$": "<rootDir>/libs/event-store/src/$1",
-      "^@app/locations(|/.*)$": "<rootDir>/libs/locations/src/$1"
+      "^@app/locations(|/.*)$": "<rootDir>/libs/locations/src/$1",
+      "^@app/tariffs(|/.*)$": "<rootDir>/libs/tariffs/src/$1",
+      "^@app/rmq(|/.*)$": "<rootDir>/libs/rmq/src/$1"
     }
   }
 }

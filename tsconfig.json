@@ -31,7 +31,9 @@
       "@app/locations": ["libs/locations/src"],
       "@app/locations/*": ["libs/locations/src/*"],
       "@app/tariffs": ["libs/tariffs/src"],
-      "@app/tariffs/*": ["libs/tariffs/src/*"]
+      "@app/tariffs/*": ["libs/tariffs/src/*"],
+      "@app/rmq": ["libs/rmq/src"],
+      "@app/rmq/*": ["libs/rmq/src/*"]
     }
   }
 }

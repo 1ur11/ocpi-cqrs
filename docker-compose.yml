@@ -24,6 +24,20 @@ services:
     volumes:
       - mongodata:/data/db
 
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: ocpi-rabbitmq
+    restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ocpi
+      RABBITMQ_DEFAULT_PASS: ocpi_secret
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+
 volumes:
   pgdata:
   mongodata:
+  rabbitmqdata:
