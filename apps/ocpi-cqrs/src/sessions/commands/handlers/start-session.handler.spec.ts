@@ -41,7 +41,11 @@ describe('StartSessionHandler', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    jest.spyOn(crypto, 'randomUUID').mockReturnValue('test-session-id-1234' as `${string}-${string}-${string}-${string}-${string}`);
+    jest
+      .spyOn(crypto, 'randomUUID')
+      .mockReturnValue(
+        'test-session-id-1234' as `${string}-${string}-${string}-${string}-${string}`,
+      );
     handler = new StartSessionHandler(
       mockEventStore as unknown as EventStoreService,
       mockEventBus as unknown as EventBus,
