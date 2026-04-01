@@ -219,6 +219,24 @@ curl -s -X POST http://localhost:3001/simulate/start \
 The simulator generates a random vehicle, charges from current SoC to target SoC,
 sends periodic meter updates via RMQ, and auto-completes when done.
 
+## Testing
+
+```bash
+# unit tests
+npm run test
+
+# unit tests with coverage
+npm run test:cov
+
+# e2e tests (requires docker compose up -d)
+npm run test:e2e
+```
+
+CI runs automatically on push/PR to `main` via GitHub Actions (`.github/workflows/ci.yml`):
+
+- **quality** job: lint, unit tests with coverage, build
+- **e2e** job: full stack tests with PostgreSQL, MongoDB, and RabbitMQ
+
 ## Next Steps
 
 - **RMQ-based projections** — publish domain events to a RMQ topic exchange (`ocpi.domain.events`) instead of the in-process NestJS EventBus. Projection handlers become RMQ consumers with idempotency via event store sequence numbers. Adds resilience (events survive MongoDB downtime in the queue), extensibility (new projections subscribe without touching the write side), and true decoupling between write and read sides.
