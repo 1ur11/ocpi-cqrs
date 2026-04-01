@@ -8,7 +8,7 @@ import {
   SessionCompletedData,
 } from '@app/domain';
 import { SessionCompletedEvent } from '@app/domain';
-import { ILocationRepository } from '@app/domain';
+import { ILocationRepository, SessionNotFoundException } from '@app/domain';
 import { EventStoreService } from '@app/event-store';
 
 @CommandHandler(CompleteSessionCommand)
@@ -27,7 +27,7 @@ export class CompleteSessionHandler implements ICommandHandler<CompleteSessionCo
 
     const storedEvents = await this.eventStore.getEvents(session_id);
     if (storedEvents.length === 0) {
-      throw new Error(`Session ${session_id} not found`);
+      throw new SessionNotFoundException(session_id);
     }
 
     const aggregate = new SessionAggregate();

@@ -7,7 +7,7 @@ import {
   SessionUpdatedData,
   SessionCompletedData,
 } from '@app/domain';
-import { SessionUpdatedEvent } from '@app/domain';
+import { SessionUpdatedEvent, SessionNotFoundException } from '@app/domain';
 import { EventStoreService } from '@app/event-store';
 
 @CommandHandler(UpdateSessionCommand)
@@ -24,7 +24,7 @@ export class UpdateSessionHandler implements ICommandHandler<UpdateSessionComman
 
     const storedEvents = await this.eventStore.getEvents(session_id);
     if (storedEvents.length === 0) {
-      throw new Error(`Session ${session_id} not found`);
+      throw new SessionNotFoundException(session_id);
     }
 
     const aggregate = new SessionAggregate();

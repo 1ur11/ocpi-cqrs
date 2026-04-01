@@ -4,7 +4,14 @@ import { v4 as uuidv4 } from 'uuid';
 import { StartSessionCommand } from '../start-session.command.js';
 import { SessionAggregate } from '@app/domain';
 import { SessionStartedEvent } from '@app/domain';
-import { ILocationRepository, ITariffRepository } from '@app/domain';
+import {
+  ILocationRepository,
+  ITariffRepository,
+  LocationNotFoundException,
+  EvseNotFoundException,
+  ConnectorNotFoundException,
+  EvseNotAvailableException,
+} from '@app/domain';
 import { EventStoreService } from '@app/event-store';
 
 @CommandHandler(StartSessionCommand)
@@ -27,7 +34,7 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
       command.location_id,
     );
     if (!location) {
-      throw new Error(
+      throw new LocationNotFoundException(
         `Location ${command.location_id} not found for ${command.country_code}/${command.party_id}`,
       );
     }
@@ -39,7 +46,7 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
       command.evse_uid,
     );
     if (!evse) {
-      throw new Error(
+      throw new EvseNotFoundException(
         `EVSE ${command.evse_uid} not found at location ${command.location_id}`,
       );
     }
@@ -52,7 +59,7 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
       command.connector_id,
     );
     if (!connector) {
-      throw new Error(
+      throw new ConnectorNotFoundException(
         `Connector ${command.connector_id} not found on EVSE ${command.evse_uid}`,
       );
     }
@@ -79,7 +86,7 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
       sessionId,
     );
     if (!locked) {
-      throw new Error(
+      throw new EvseNotAvailableException(
         `EVSE ${command.evse_uid} at ${command.location_id} is not available for charging. ` +
           `It may already have an active session or be out of service.`,
       );

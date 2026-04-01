@@ -7,8 +7,6 @@ import {
   Body,
   Logger,
   HttpCode,
-  NotFoundException,
-  BadRequestException,
 } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { StartSessionCommand } from '../commands/start-session.command.js';
@@ -17,8 +15,8 @@ import { CompleteSessionCommand } from '../commands/complete-session.command.js'
 import { GetSessionQuery } from '../queries/get-session.query.js';
 import { GetAllSessionsQuery } from '../queries/get-all-sessions.query.js';
 import { StartSessionDto, UpdateSessionDto } from '../dto/index.js';
-import { OcpiResponse, ocpiSuccess, ocpiError } from '@app/common';
-import { OcpiStatusCode } from '@app/common';
+import { OcpiResponse, ocpiSuccess } from '@app/common';
+import { SessionNotFoundException } from '@app/domain';
 import { SessionReadModel } from '@app/domain';
 
 /**
@@ -79,31 +77,22 @@ export class CpoSessionsController {
       `POST /cpo/sessions/start → ${dto.location_id}/${dto.evse_uid}`,
     );
 
-    try {
-      const sessionId = await this.commandBus.execute<string>(
-        new StartSessionCommand(
-          dto.country_code,
-          dto.party_id,
-          dto.location_id,
-          dto.evse_uid,
-          dto.connector_id,
-          dto.token_uid,
-          dto.auth_method,
-        ),
-      );
+    const sessionId = await this.commandBus.execute<string>(
+      new StartSessionCommand(
+        dto.country_code,
+        dto.party_id,
+        dto.location_id,
+        dto.evse_uid,
+        dto.connector_id,
+        dto.token_uid,
+        dto.auth_method,
+      ),
+    );
 
-      return ocpiSuccess(
-        { session_id: sessionId },
-        'Session started successfully',
-      );
-    } catch (error) {
-      throw new BadRequestException(
-        ocpiError(
-          OcpiStatusCode.CLIENT_ERROR,
-          error instanceof Error ? error.message : 'Failed to start session',
-        ),
-      );
-    }
+    return ocpiSuccess(
+      { session_id: sessionId },
+      'Session started successfully',
+    );
   }
 
   /**
@@ -124,23 +113,14 @@ export class CpoSessionsController {
   ): Promise<OcpiResponse<{ session_id: string }>> {
     this.logger.log(`PATCH /cpo/sessions/${sessionId}/update → ${dto.kwh} kWh`);
 
-    try {
-      await this.commandBus.execute(
-        new UpdateSessionCommand(sessionId, dto.kwh, dto.total_cost),
-      );
+    await this.commandBus.execute(
+      new UpdateSessionCommand(sessionId, dto.kwh, dto.total_cost),
+    );
 
-      return ocpiSuccess(
-        { session_id: sessionId },
-        'Session updated successfully',
-      );
-    } catch (error) {
-      throw new BadRequestException(
-        ocpiError(
-          OcpiStatusCode.CLIENT_ERROR,
-          error instanceof Error ? error.message : 'Failed to update session',
-        ),
-      );
-    }
+    return ocpiSuccess(
+      { session_id: sessionId },
+      'Session updated successfully',
+    );
   }
 
   /**
@@ -156,21 +136,12 @@ export class CpoSessionsController {
   ): Promise<OcpiResponse<{ session_id: string }>> {
     this.logger.log(`POST /cpo/sessions/${sessionId}/complete`);
 
-    try {
-      await this.commandBus.execute(new CompleteSessionCommand(sessionId));
+    await this.commandBus.execute(new CompleteSessionCommand(sessionId));
 
-      return ocpiSuccess(
-        { session_id: sessionId },
-        'Session completed successfully. CDR creation triggered.',
-      );
-    } catch (error) {
-      throw new BadRequestException(
-        ocpiError(
-          OcpiStatusCode.CLIENT_ERROR,
-          error instanceof Error ? error.message : 'Failed to complete session',
-        ),
-      );
-    }
+    return ocpiSuccess(
+      { session_id: sessionId },
+      'Session completed successfully. CDR creation triggered.',
+    );
   }
 
   // ─── READ ENDPOINTS (Queries) ─────────────────────────────
@@ -206,12 +177,7 @@ export class CpoSessionsController {
     );
 
     if (!session) {
-      throw new NotFoundException(
-        ocpiError(
-          OcpiStatusCode.UNKNOWN_LOCATION,
-          `Session ${sessionId} not found`,
-        ),
-      );
+      throw new SessionNotFoundException(sessionId);
     }
 
     return ocpiSuccess(session);

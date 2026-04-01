@@ -6,3 +6,4 @@ export * from './events/index.js';
 export * from './read-models/index.js';
 export * from './locations/index.js';
 export * from './tariffs/index.js';
+export * from './exceptions/domain.exceptions.js';

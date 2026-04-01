@@ -36,6 +36,8 @@
     "@nestjs/typeorm": "^11.0.0",
     "amqp-connection-manager": "^5.0.0",
     "amqplib": "^0.10.9",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
     "mongoose": "^9.2.3",
     "pg": "^8.19.0",
     "reflect-metadata": "^0.2.2",
@@ -92,12 +94,15 @@
       "<rootDir>/libs/"
     ],
     "moduleNameMapper": {
+      "^(\\.{1,2}/.*)\\.js$": "$1",
       "^@app/common(|/.*)$": "<rootDir>/libs/common/src/$1",
       "^@app/domain(|/.*)$": "<rootDir>/libs/domain/src/$1",
       "^@app/event-store(|/.*)$": "<rootDir>/libs/event-store/src/$1",
       "^@app/locations(|/.*)$": "<rootDir>/libs/locations/src/$1",
       "^@app/tariffs(|/.*)$": "<rootDir>/libs/tariffs/src/$1",
-      "^@app/rmq(|/.*)$": "<rootDir>/libs/rmq/src/$1"
+      "^@app/rmq(|/.*)$": "<rootDir>/libs/rmq/src/$1",
+      "^@app/sessions(|/.*)$": "<rootDir>/libs/sessions/src/$1",
+      "^@app/cdr(|/.*)$": "<rootDir>/libs/cdr/src/$1"
     }
   }
 }

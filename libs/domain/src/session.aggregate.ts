@@ -1,5 +1,6 @@
 import { SessionStatus, AuthMethod, CdrDimensionType } from './enums/index.js';
 import { ChargingPeriod } from './charging-period.vo.js';
+import { SessionInvariantViolationException } from './exceptions/domain.exceptions.js';
 
 /**
  * Domain event interfaces used by the aggregate.
@@ -101,14 +102,20 @@ export class SessionAggregate {
   }): SessionStartedData {
     // Invariant: cannot start an already-started session
     if (this._status !== null) {
-      throw new Error(`Session already exists with status ${this._status}`);
+      throw new SessionInvariantViolationException(
+        `Session already exists with status ${this._status}`,
+      );
     }
 
     // Business rule: required fields
-    if (!params.location_id) throw new Error('location_id is required');
-    if (!params.evse_uid) throw new Error('evse_uid is required');
-    if (!params.connector_id) throw new Error('connector_id is required');
-    if (!params.token_uid) throw new Error('token_uid is required');
+    if (!params.location_id)
+      throw new SessionInvariantViolationException('location_id is required');
+    if (!params.evse_uid)
+      throw new SessionInvariantViolationException('evse_uid is required');
+    if (!params.connector_id)
+      throw new SessionInvariantViolationException('connector_id is required');
+    if (!params.token_uid)
+      throw new SessionInvariantViolationException('token_uid is required');
 
     const now = new Date().toISOString();
 
@@ -140,19 +147,21 @@ export class SessionAggregate {
   update(params: { kwh: number; total_cost: number }): SessionUpdatedData {
     // Invariant: must be active
     if (this._status !== SessionStatus.ACTIVE) {
-      throw new Error(`Cannot update session with status ${this._status}`);
+      throw new SessionInvariantViolationException(
+        `Cannot update session with status ${this._status}`,
+      );
     }
 
     // Business rule: energy can't decrease
     if (params.kwh < this._kwh) {
-      throw new Error(
+      throw new SessionInvariantViolationException(
         `kwh cannot decrease: current=${this._kwh}, received=${params.kwh}`,
       );
     }
 
     // Business rule: cost can't decrease
     if (params.total_cost < this._total_cost) {
-      throw new Error(
+      throw new SessionInvariantViolationException(
         `total_cost cannot decrease: current=${this._total_cost}, received=${params.total_cost}`,
       );
     }
@@ -187,7 +196,9 @@ export class SessionAggregate {
   complete(): SessionCompletedData {
     // Invariant: must be active
     if (this._status !== SessionStatus.ACTIVE) {
-      throw new Error(`Cannot complete session with status ${this._status}`);
+      throw new SessionInvariantViolationException(
+        `Cannot complete session with status ${this._status}`,
+      );
     }
 
     const now = new Date().toISOString();

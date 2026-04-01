@@ -23,7 +23,7 @@ import { CreateCdrCommand } from '../create-cdr.command.js';
 export class CreateCdrHandler implements ICommandHandler<CreateCdrCommand> {
   private readonly logger = new Logger(CreateCdrHandler.name);
 
-  async execute(command: CreateCdrCommand): Promise<void> {
+  execute(command: CreateCdrCommand): Promise<void> {
     const cdrId = uuidv4();
 
     this.logger.log(`⚡ CDR CREATED: ${cdrId}`);
@@ -42,5 +42,6 @@ export class CreateCdrHandler implements ICommandHandler<CreateCdrCommand> {
     // this.eventBus.publish(new CdrCreatedEvent(eventData));
     //   → CdrProjectionHandler updates CDR read model
     //   → EmspCdrPushHandler sends CDR to eMSP via PUT /cdrs/{cdr_id}
+    return Promise.resolve();
   }
 }
