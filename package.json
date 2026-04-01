@@ -1,8 +1,8 @@
 {
   "name": "ocpi-cqrs",
-  "version": "0.0.1",
-  "description": "",
-  "author": "",
+  "version": "0.1.0",
+  "description": "NestJS 11 monorepo implementing the CPO side of OCPI 2.2.1 with CQRS, Event Sourcing, and DDD, includes an OCPP charging simulator driven via RabbitMQ",
+  "author": "Yuri Kravcenko",
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
