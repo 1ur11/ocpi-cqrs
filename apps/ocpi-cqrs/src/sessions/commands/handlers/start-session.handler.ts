@@ -1,6 +1,5 @@
 import { CommandHandler, ICommandHandler, EventBus } from '@nestjs/cqrs';
 import { Inject, Logger } from '@nestjs/common';
-import { v4 as uuidv4 } from 'uuid';
 import { StartSessionCommand } from '../start-session.command.js';
 import { SessionAggregate } from '@app/domain';
 import { SessionStartedEvent } from '@app/domain';
@@ -93,7 +92,7 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
       }
     }
 
-    const sessionId = uuidv4();
+    const sessionId = crypto.randomUUID();
 
     // 5. Atomically lock EVSE — prevents race conditions
     const locked = await this.locationRepo.lockEvse(

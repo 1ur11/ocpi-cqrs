@@ -1,6 +1,5 @@
 import { CommandHandler, ICommandHandler } from '@nestjs/cqrs';
 import { Logger } from '@nestjs/common';
-import { v4 as uuidv4 } from 'uuid';
 import { CreateCdrCommand } from '../create-cdr.command.js';
 
 @CommandHandler(CreateCdrCommand)
@@ -8,7 +7,7 @@ export class CreateCdrHandler implements ICommandHandler<CreateCdrCommand> {
   private readonly logger = new Logger(CreateCdrHandler.name);
 
   execute(command: CreateCdrCommand): Promise<void> {
-    const cdrId = uuidv4();
+    const cdrId = crypto.randomUUID();
 
     this.logger.log(`⚡ CDR CREATED: ${cdrId}`);
     this.logger.log(`   Session: ${command.session_id}`);

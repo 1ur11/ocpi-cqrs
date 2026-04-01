@@ -1,5 +1,3 @@
-jest.mock('uuid', () => ({ v4: () => 'test-session-id-1234' }));
-
 import { StartSessionHandler } from './start-session.handler';
 import { StartSessionCommand } from '../start-session.command';
 import {
@@ -43,6 +41,7 @@ describe('StartSessionHandler', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.spyOn(crypto, 'randomUUID').mockReturnValue('test-session-id-1234' as `${string}-${string}-${string}-${string}-${string}`);
     handler = new StartSessionHandler(
       mockEventStore as unknown as EventStoreService,
       mockEventBus as unknown as EventBus,

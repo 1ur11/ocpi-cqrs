@@ -1,5 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { v4 as uuidv4 } from 'uuid';
 import { RmqService } from '@app/rmq';
 import { CarGeneratorService, CarData } from './car-generator.service';
 import { SimulateChargingDto } from './dto/index.js';
@@ -56,7 +55,7 @@ export class SimulatorService {
     );
 
     // 2. Generate OCPP transaction ID (CSMS responsibility)
-    const transaction_id = uuidv4();
+    const transaction_id = crypto.randomUUID();
 
     // 3. Emit start event via RMQ (fire-and-forget)
     await this.rmq.startSession({
