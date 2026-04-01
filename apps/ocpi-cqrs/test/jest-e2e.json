@@ -5,5 +5,16 @@
   "testRegex": ".e2e-spec.ts$",
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
+  },
+  "moduleNameMapper": {
+    "^(\\.{1,2}/.*)\\.js$": "$1",
+    "^@app/common(|/.*)$": "<rootDir>/../../../libs/common/src/$1",
+    "^@app/domain(|/.*)$": "<rootDir>/../../../libs/domain/src/$1",
+    "^@app/event-store(|/.*)$": "<rootDir>/../../../libs/event-store/src/$1",
+    "^@app/locations(|/.*)$": "<rootDir>/../../../libs/locations/src/$1",
+    "^@app/tariffs(|/.*)$": "<rootDir>/../../../libs/tariffs/src/$1",
+    "^@app/rmq(|/.*)$": "<rootDir>/../../../libs/rmq/src/$1",
+    "^@app/sessions(|/.*)$": "<rootDir>/../../../libs/sessions/src/$1",
+    "^@app/cdr(|/.*)$": "<rootDir>/../../../libs/cdr/src/$1"
   }
 }
