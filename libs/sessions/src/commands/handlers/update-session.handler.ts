@@ -1,0 +1,64 @@
+import { CommandHandler, ICommandHandler, EventBus } from '@nestjs/cqrs';
+import { Logger } from '@nestjs/common';
+import { UpdateSessionCommand } from '../update-session.command.js';
+import {
+  SessionAggregate,
+  SessionStartedData,
+  SessionUpdatedData,
+  SessionCompletedData,
+} from '@app/domain';
+import { SessionUpdatedEvent } from '@app/domain';
+import { EventStoreService } from '@app/event-store';
+
+@CommandHandler(UpdateSessionCommand)
+export class UpdateSessionHandler implements ICommandHandler<UpdateSessionCommand> {
+  private readonly logger = new Logger(UpdateSessionHandler.name);
+
+  constructor(
+    private readonly eventStore: EventStoreService,
+    private readonly eventBus: EventBus,
+  ) {}
+
+  async execute(command: UpdateSessionCommand): Promise<void> {
+    const { session_id, kwh, total_cost } = command;
+
+    const storedEvents = await this.eventStore.getEvents(session_id);
+    if (storedEvents.length === 0) {
+      throw new Error(`Session ${session_id} not found`);
+    }
+
+    const aggregate = new SessionAggregate();
+    for (const stored of storedEvents) {
+      switch (stored.event_type) {
+        case 'SessionStartedEvent':
+          aggregate.applyStarted(stored.data as unknown as SessionStartedData);
+          break;
+        case 'SessionUpdatedEvent':
+          aggregate.applyUpdated(stored.data as unknown as SessionUpdatedData);
+          break;
+        case 'SessionCompletedEvent':
+          aggregate.applyCompleted(
+            stored.data as unknown as SessionCompletedData,
+          );
+          break;
+      }
+    }
+
+    const eventData = aggregate.update({ kwh, total_cost });
+
+    await this.eventStore.save(
+      session_id,
+      'Session',
+      'SessionUpdatedEvent',
+      eventData as unknown as Record<string, unknown>,
+      storedEvents.length,
+    );
+
+    const event = new SessionUpdatedEvent(eventData);
+    this.eventBus.publish(event);
+
+    this.logger.log(
+      `Session ${session_id} updated: ${kwh} kWh, €${total_cost}`,
+    );
+  }
+}

@@ -33,7 +33,11 @@
       "@app/tariffs": ["libs/tariffs/src"],
       "@app/tariffs/*": ["libs/tariffs/src/*"],
       "@app/rmq": ["libs/rmq/src"],
-      "@app/rmq/*": ["libs/rmq/src/*"]
+      "@app/rmq/*": ["libs/rmq/src/*"],
+      "@app/sessions": ["libs/sessions/src"],
+      "@app/sessions/*": ["libs/sessions/src/*"],
+      "@app/cdr": ["libs/cdr/src"],
+      "@app/cdr/*": ["libs/cdr/src/*"]
     }
   }
 }

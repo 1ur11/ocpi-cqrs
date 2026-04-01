@@ -81,6 +81,33 @@
       "compilerOptions": {
         "tsConfigPath": "libs/rmq/tsconfig.lib.json"
       }
+    },
+    "sessions": {
+      "type": "library",
+      "root": "libs/sessions",
+      "entryFile": "index",
+      "sourceRoot": "libs/sessions/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/sessions/tsconfig.lib.json"
+      }
+    },
+    "cdr": {
+      "type": "library",
+      "root": "libs/cdr",
+      "entryFile": "index",
+      "sourceRoot": "libs/cdr/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/cdr/tsconfig.lib.json"
+      }
+    },
+    "ocpi-consumer": {
+      "type": "application",
+      "root": "apps/ocpi-consumer",
+      "entryFile": "main",
+      "sourceRoot": "apps/ocpi-consumer/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/ocpi-consumer/tsconfig.app.json"
+      }
     }
   }
 }

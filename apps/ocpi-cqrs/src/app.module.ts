@@ -5,13 +5,12 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { EventStoreModule } from '@app/event-store';
-import { SessionsModule } from './sessions/sessions.module.js';
-import { CdrModule } from './cdr/cdr.module.js';
 import { LocationsModule } from '@app/locations';
 import { TariffsModule } from '@app/tariffs';
 import { LocationsController } from './locations/locations.controller.js';
 import { TariffsController } from './tariffs/tariffs.controller.js';
 import { EventStoreController } from './event-store/event-store.controller.js';
+import { SessionsReadModule } from './sessions/sessions-read.module.js';
 
 @Module({
   imports: [
@@ -43,8 +42,7 @@ import { EventStoreController } from './event-store/event-store.controller.js';
     EventStoreModule,
     LocationsModule,
     TariffsModule,
-    SessionsModule,
-    CdrModule,
+    SessionsReadModule,
   ],
   controllers: [
     AppController,
