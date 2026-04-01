@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, Test & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npx eslint "{src,apps,libs,test}/**/*.ts"
+
+      - name: Unit tests
+        run: npm run test -- --ci --coverage
+
+      - name: Build
+        run: npm run build
+
+  e2e:
+    name: E2E Tests
+    runs-on: ubuntu-latest
+    needs: [quality]
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: ocpi
+          POSTGRES_USER: ocpi
+          POSTGRES_PASSWORD: ocpi_secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ocpi -d ocpi"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      mongodb:
+        image: mongo:7-jammy
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd="mongosh --eval 'db.runCommand({ping:1})' --quiet"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      rabbitmq:
+        image: rabbitmq:3.13-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: ocpi
+          RABBITMQ_DEFAULT_PASS: ocpi_secret
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd="rabbitmq-diagnostics check_port_connectivity"
+          --health-interval=5s
+          --health-timeout=10s
+          --health-retries=10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Seed PostgreSQL
+        run: psql -f scripts/init-db.sql
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: ocpi
+          PGPASSWORD: ocpi_secret
+          PGDATABASE: ocpi
+
+      - name: E2E tests
+        run: npm run test:e2e -- --ci
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: ocpi
+          DB_USER: ocpi
+          DB_PASSWORD: ocpi_secret
+          MONGO_URI: mongodb://localhost:27017/ocpi
+          RMQ_URL: amqp://ocpi:ocpi_secret@localhost:5672
