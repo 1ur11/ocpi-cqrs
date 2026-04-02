@@ -128,9 +128,8 @@ export class SimulatorService {
     if (!sim) return;
 
     clearInterval(sim.timer);
-    this.simulations.delete(transactionId);
-
     await this.rmq.completeSession({ transaction_id: transactionId });
+    this.simulations.delete(transactionId);
     this.logger.log(`Simulation stopped manually: ${transactionId}`);
   }
 
@@ -162,16 +161,20 @@ export class SimulatorService {
     // Check if target reached
     if (currentSoc >= sim.car.target_soc) {
       clearInterval(sim.timer);
-      this.simulations.delete(transactionId);
 
-      // Send final update then complete
-      await this.rmq.updateSession({
-        transaction_id: transactionId,
-        kwh: round2(sim.current_kwh),
-        total_cost: round2(sim.current_cost),
-      });
+      try {
+        await this.rmq.updateSession({
+          transaction_id: transactionId,
+          kwh: round2(sim.current_kwh),
+          total_cost: round2(sim.current_cost),
+        });
 
-      await this.rmq.completeSession({ transaction_id: transactionId });
+        await this.rmq.completeSession({ transaction_id: transactionId });
+      } finally {
+        // Always remove — timer is already cleared so this sim can never retry.
+        // On failure the consumer's DLQ retry will still complete the session.
+        this.simulations.delete(transactionId);
+      }
 
       this.logger.log(
         `Simulation complete: ${transactionId} → ` +

@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Pool } from 'pg';
 import { StoredEvent } from './stored-event.js';
+import { ConcurrencyConflictException } from '@app/domain';
 
 /** Injection token for the pg Pool instance */
 export const PG_POOL = Symbol('PG_POOL');
@@ -73,7 +74,7 @@ export class EventStoreService implements OnModuleDestroy {
         'code' in error &&
         (error as { code: string }).code === '23505'
       ) {
-        throw new Error(
+        throw new ConcurrencyConflictException(
           `Concurrency conflict for ${aggregateType} ${aggregateId}: ` +
             `version ${version} already exists`,
         );

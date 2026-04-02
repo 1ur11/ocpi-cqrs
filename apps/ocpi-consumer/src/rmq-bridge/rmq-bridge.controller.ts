@@ -2,6 +2,7 @@ import { Controller, Logger } from '@nestjs/common';
 import { CommandBus } from '@nestjs/cqrs';
 import { Ctx, EventPattern, Payload, RmqContext } from '@nestjs/microservices';
 import { RmqPatterns } from '@app/rmq';
+import { ConcurrencyConflictException } from '@app/domain';
 import type {
   StartChargingMessage,
   UpdateChargingMessage,
@@ -19,7 +20,7 @@ import { TransactionMappingService } from './transaction-mapping.service.js';
  * RMQ Bridge — translates OCPP-style RMQ messages into OCPI CQRS commands.
  *
  * transaction_id (OCPP) → session_id (OCPI) mapping is handled by
- * TransactionMappingService.
+ * TransactionMappingService (MongoDB-backed, survives restarts).
  *
  * Each handler:
  *  1. Extracts data from the RMQ message
@@ -61,7 +62,7 @@ export class RmqBridgeController {
         ),
       );
 
-      this.txMapping.set(data.transaction_id, sessionId);
+      await this.txMapping.set(data.transaction_id, sessionId);
       this.logger.log(
         `✅ START: tx=${data.transaction_id} → session=${sessionId}`,
       );
@@ -81,7 +82,7 @@ export class RmqBridgeController {
     @Payload() data: UpdateChargingMessage,
     @Ctx() context: RmqContext,
   ): Promise<void> {
-    const sessionId = this.txMapping.get(data.transaction_id);
+    const sessionId = await this.txMapping.get(data.transaction_id);
     if (!sessionId) {
       this.logger.warn(
         `⚠️ UPDATE: unknown transaction_id=${data.transaction_id} — skipping`,
@@ -95,8 +96,10 @@ export class RmqBridgeController {
     );
 
     try {
-      await this.commandBus.execute(
-        new UpdateSessionCommand(sessionId, data.kwh, data.total_cost),
+      await this.withRetry(() =>
+        this.commandBus.execute(
+          new UpdateSessionCommand(sessionId, data.kwh, data.total_cost),
+        ),
       );
       this.ack(context);
     } catch (error) {
@@ -113,7 +116,7 @@ export class RmqBridgeController {
     @Payload() data: CompleteChargingMessage,
     @Ctx() context: RmqContext,
   ): Promise<void> {
-    const sessionId = this.txMapping.get(data.transaction_id);
+    const sessionId = await this.txMapping.get(data.transaction_id);
     if (!sessionId) {
       this.logger.warn(
         `⚠️ COMPLETE: unknown transaction_id=${data.transaction_id} — skipping`,
@@ -127,10 +130,12 @@ export class RmqBridgeController {
     );
 
     try {
-      await this.commandBus.execute(new CompleteSessionCommand(sessionId));
+      await this.withRetry(() =>
+        this.commandBus.execute(new CompleteSessionCommand(sessionId)),
+      );
 
       // Clean up mapping after completion
-      this.txMapping.delete(data.transaction_id);
+      await this.txMapping.delete(data.transaction_id);
       this.ack(context);
     } catch (error) {
       this.logger.error(
@@ -147,6 +152,33 @@ export class RmqBridgeController {
     const originalMsg = context.getMessage();
     // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
     channel.ack(originalMsg);
+  }
+
+  /**
+   * Retry a command on concurrency conflict (optimistic locking).
+   * With prefetchCount > 1, UPDATE and COMPLETE for the same session can race.
+   * A short retry lets the loser reload the updated event stream and succeed.
+   */
+  private async withRetry<T>(
+    fn: () => Promise<T>,
+    retries = 3,
+    delayMs = 50,
+  ): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await fn();
+      } catch (error) {
+        const isConcurrency = error instanceof ConcurrencyConflictException;
+        if (isConcurrency && attempt < retries) {
+          this.logger.warn(
+            `Concurrency conflict — retrying (${attempt + 1}/${retries})`,
+          );
+          await new Promise((r) => setTimeout(r, delayMs * attempt));
+          continue;
+        }
+        throw error;
+      }
+    }
   }
 
   /** Reject message without requeue — routes to DLQ via dead-letter exchange. */

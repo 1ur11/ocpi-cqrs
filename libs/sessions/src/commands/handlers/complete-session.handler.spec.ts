@@ -39,7 +39,18 @@ const startEvent = {
   },
 };
 
-describe('CompleteSessionHandler', () => {
+const updateEvent = {
+  event_type: 'SessionUpdatedEvent',
+  data: {
+    session_id: SESSION_ID,
+    kwh: 42.5,
+    total_cost: 21.25,
+    charging_periods: [],
+    last_updated: new Date().toISOString(),
+  },
+};
+
+describe('CompleteSessionHandler (lib)', () => {
   let handler: CompleteSessionHandler;
 
   beforeEach(() => {
@@ -63,7 +74,7 @@ describe('CompleteSessionHandler', () => {
       'Session',
       'SessionCompletedEvent',
       expect.objectContaining({ status: 'COMPLETED', session_id: SESSION_ID }),
-      1, // expectedVersion = number of existing events
+      1,
     );
   });
 
@@ -88,6 +99,21 @@ describe('CompleteSessionHandler', () => {
     );
   });
 
+  it('releases the EVSE before publishing the event', async () => {
+    const callOrder: string[] = [];
+    mockEventStore.getEvents.mockResolvedValue([startEvent]);
+    mockLocationRepo.releaseEvse.mockImplementation(() => {
+      callOrder.push('releaseEvse');
+    });
+    mockEventBus.publish.mockImplementation(() => {
+      callOrder.push('publish');
+    });
+
+    await handler.execute(new CompleteSessionCommand(SESSION_ID));
+
+    expect(callOrder).toEqual(['releaseEvse', 'publish']);
+  });
+
   it('throws if session is not found (empty event log)', async () => {
     mockEventStore.getEvents.mockResolvedValue([]);
 
@@ -96,17 +122,26 @@ describe('CompleteSessionHandler', () => {
     ).rejects.toThrow(`Session ${SESSION_ID} not found`);
   });
 
+  it('throws if event log has no SessionStartedEvent', async () => {
+    mockEventStore.getEvents.mockResolvedValue([updateEvent]);
+
+    await expect(
+      handler.execute(new CompleteSessionCommand(SESSION_ID)),
+    ).rejects.toThrow('has no SessionStartedEvent');
+  });
+
+  it('does not publish the event if releaseEvse() throws', async () => {
+    mockEventStore.getEvents.mockResolvedValue([startEvent]);
+    mockLocationRepo.releaseEvse.mockRejectedValue(new Error('DB timeout'));
+
+    await expect(
+      handler.execute(new CompleteSessionCommand(SESSION_ID)),
+    ).rejects.toThrow('DB timeout');
+
+    expect(mockEventBus.publish).not.toHaveBeenCalled();
+  });
+
   it('preserves final meter values from last update event', async () => {
-    const updateEvent = {
-      event_type: 'SessionUpdatedEvent',
-      data: {
-        session_id: SESSION_ID,
-        kwh: 42.5,
-        total_cost: 21.25,
-        charging_periods: [],
-        last_updated: new Date().toISOString(),
-      },
-    };
     mockEventStore.getEvents.mockResolvedValue([startEvent, updateEvent]);
 
     await handler.execute(new CompleteSessionCommand(SESSION_ID));
@@ -118,22 +153,68 @@ describe('CompleteSessionHandler', () => {
   });
 
   it('uses correct expectedVersion (number of stored events)', async () => {
-    const updateEvent = {
-      event_type: 'SessionUpdatedEvent',
-      data: {
-        session_id: SESSION_ID,
-        kwh: 10,
-        total_cost: 5,
-        charging_periods: [],
-        last_updated: new Date().toISOString(),
-      },
-    };
     mockEventStore.getEvents.mockResolvedValue([startEvent, updateEvent]);
 
     await handler.execute(new CompleteSessionCommand(SESSION_ID));
 
     const saveArgs = mockEventStore.save.mock.calls[0] as unknown[];
     const expectedVersion = saveArgs[4] as number;
-    expect(expectedVersion).toBe(2); // 2 existing events
+    expect(expectedVersion).toBe(2);
+  });
+
+  describe('idempotent retry (DLQ)', () => {
+    const completedEvent = {
+      event_type: 'SessionCompletedEvent',
+      data: {
+        session_id: SESSION_ID,
+        status: 'COMPLETED',
+        kwh: 42.5,
+        total_cost: 21.25,
+        end_date_time: new Date().toISOString(),
+        charging_periods: [],
+        last_updated: new Date().toISOString(),
+      },
+    };
+
+    it('skips save if SessionCompletedEvent already exists', async () => {
+      mockEventStore.getEvents.mockResolvedValue([
+        startEvent,
+        updateEvent,
+        completedEvent,
+      ]);
+
+      await handler.execute(new CompleteSessionCommand(SESSION_ID));
+
+      expect(mockEventStore.save).not.toHaveBeenCalled();
+    });
+
+    it('still releases the EVSE on idempotent retry', async () => {
+      mockEventStore.getEvents.mockResolvedValue([
+        startEvent,
+        updateEvent,
+        completedEvent,
+      ]);
+
+      await handler.execute(new CompleteSessionCommand(SESSION_ID));
+
+      expect(mockLocationRepo.releaseEvse).toHaveBeenCalledWith(
+        'NL',
+        'TNM',
+        'AMS-001',
+        'AMS-001-E1',
+      );
+    });
+
+    it('still publishes the event on idempotent retry', async () => {
+      mockEventStore.getEvents.mockResolvedValue([
+        startEvent,
+        updateEvent,
+        completedEvent,
+      ]);
+
+      await handler.execute(new CompleteSessionCommand(SESSION_ID));
+
+      expect(mockEventBus.publish).toHaveBeenCalledTimes(1);
+    });
   });
 });

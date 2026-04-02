@@ -10,6 +10,10 @@ import { SessionsModule } from '@app/sessions';
 import { CdrModule } from '@app/cdr';
 import { RmqBridgeController } from './rmq-bridge/rmq-bridge.controller.js';
 import { TransactionMappingService } from './rmq-bridge/transaction-mapping.service.js';
+import {
+  TransactionMapping,
+  TransactionMappingSchema,
+} from './rmq-bridge/transaction-mapping.schema.js';
 
 @Module({
   imports: [
@@ -36,6 +40,9 @@ import { TransactionMappingService } from './rmq-bridge/transaction-mapping.serv
       }),
     }),
 
+    MongooseModule.forFeature([
+      { name: TransactionMapping.name, schema: TransactionMappingSchema },
+    ]),
     CqrsModule,
     EventStoreModule,
     LocationsModule,

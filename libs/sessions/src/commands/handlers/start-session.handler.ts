@@ -91,35 +91,46 @@ export class StartSessionHandler implements ICommandHandler<StartSessionCommand>
       );
     }
 
-    const aggregate = new SessionAggregate();
+    try {
+      const aggregate = new SessionAggregate();
 
-    const eventData = aggregate.start({
-      session_id: sessionId,
-      country_code: command.country_code,
-      party_id: command.party_id,
-      location_id: command.location_id,
-      evse_uid: command.evse_uid,
-      connector_id: command.connector_id,
-      token_uid: command.token_uid,
-      auth_method: command.auth_method,
-      currency,
-    });
+      const eventData = aggregate.start({
+        session_id: sessionId,
+        country_code: command.country_code,
+        party_id: command.party_id,
+        location_id: command.location_id,
+        evse_uid: command.evse_uid,
+        connector_id: command.connector_id,
+        token_uid: command.token_uid,
+        auth_method: command.auth_method,
+        currency,
+      });
 
-    await this.eventStore.save(
-      sessionId,
-      'Session',
-      'SessionStartedEvent',
-      eventData as unknown as Record<string, unknown>,
-      0,
-    );
+      await this.eventStore.save(
+        sessionId,
+        'Session',
+        'SessionStartedEvent',
+        eventData as unknown as Record<string, unknown>,
+        0,
+      );
 
-    const event = new SessionStartedEvent(eventData);
-    this.eventBus.publish(event);
+      const event = new SessionStartedEvent(eventData);
+      this.eventBus.publish(event);
 
-    this.logger.log(
-      `Session ${sessionId} started at location ${command.location_id}`,
-    );
+      this.logger.log(
+        `Session ${sessionId} started at location ${command.location_id}`,
+      );
 
-    return sessionId;
+      return sessionId;
+    } catch (error) {
+      // Roll back the EVSE lock so it becomes available again.
+      await this.locationRepo.releaseEvse(
+        command.country_code,
+        command.party_id,
+        command.location_id,
+        command.evse_uid,
+      );
+      throw error;
+    }
   }
 }
