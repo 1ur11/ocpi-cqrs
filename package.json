@@ -30,7 +30,7 @@
     "@nestjs/config": "^4.0.3",
     "@nestjs/core": "^11.1.17",
     "@nestjs/cqrs": "^11.0.3",
-    "@nestjs/microservices": "^11.1.17",
+    "@nestjs/microservices": "^11.1.19",
     "@nestjs/mongoose": "^11.0.4",
     "@nestjs/platform-express": "^11.1.17",
     "@nestjs/typeorm": "^11.0.0",
